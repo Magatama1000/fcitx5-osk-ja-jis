@@ -289,6 +289,8 @@ struct RawKey {
     primary: KeyValue,
     #[serde(default, alias = "s")]
     secondaries: Vec<KeyValue>,
+    alt: Option<KeyValue>,
+    kana: Option<String>,
 }
 
 #[derive(Clone)]
@@ -301,13 +303,15 @@ impl Key {
         shift ^ caps_lock
     }
 
-    pub fn key_value(&self, shift: bool, caps_lock: bool) -> KeyValue {
-        let key_value = if Self::is_shifted(shift, caps_lock) {
+    pub fn key_value(&self, shift: bool, caps_lock: bool, alt: bool) -> &KeyValue {
+        if alt && let Some(alternate) = &self.raw.alt {
+            return alternate;
+        }
+        if Self::is_shifted(shift, caps_lock) {
             self.raw.secondaries.first().unwrap_or(&self.raw.primary)
         } else {
             &self.raw.primary
-        };
-        key_value.clone()
+        }
     }
 
     pub fn primary(&self) -> &KeyValue {
@@ -316,6 +320,10 @@ impl Key {
 
     pub fn secondaries(&self) -> &[KeyValue] {
         &self.raw.secondaries
+    }
+
+    pub fn kana(&self) -> Option<&str> {
+        self.raw.kana.as_deref()
     }
 }
 

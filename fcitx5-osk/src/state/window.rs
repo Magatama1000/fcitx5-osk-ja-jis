@@ -577,8 +577,7 @@ where
     pub fn open_keyboard(&mut self) -> Task<WM::Message> {
         // Reset the flag
         self.unset_to_be_opened(WindowMask::Keyboard);
-        let mut task = Task::done(Message::from(ImEvent::SyncImList).into())
-            .chain(Task::done(Message::from(ImEvent::SyncCurrentIm).into()));
+        let mut task = Task::done(Message::from(ImEvent::SyncImList).into());
         if self.keyboard_window_state.id().is_none() {
             let portrait = self.is_portrait();
             task = task.chain(Task::done(WM::Message::from(

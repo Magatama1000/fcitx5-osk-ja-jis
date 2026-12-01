@@ -12,6 +12,7 @@ use std::{
 
 use anyhow::{Context, Error, Result};
 use fcitx5_osk_common::signal::ShutdownFlag;
+use iced::futures::{SinkExt, StreamExt};
 use iced::{
     Color, Element, Event as IcedEvent, Length, Subscription, Task, Theme,
     advanced::widget::Text,
@@ -30,7 +31,7 @@ use zbus::Connection;
 use crate::{
     config::{Config, ConfigManager},
     dbus::{
-        client::FdoPortalSettingsServiceProxy,
+        client::{FdoPortalSettingsServiceProxy, KdeKeyboardLayoutsProxy},
         server::{
             CandidateAreaState, Fcitx5OskService, Fcitx5OskServiceHandle,
             Fcitx5VirtualkeyboardImPanelEvent, Fcitx5VirtualkeyboardImPanelService, ImPanelEvent,
@@ -253,7 +254,7 @@ impl<WM> Keyboard<WM> {
         let mut init_task = Task::done(StoreEvent::Load(false).into());
         if !wait_for_socket {
             // open indicator if it is not waiting for a socket.
-            init_task = Task::done(WindowManagerEvent::OpenIndicator.into());
+            init_task = init_task.chain(Task::done(WindowManagerEvent::OpenIndicator.into()));
         }
         (
             Self {
@@ -373,6 +374,10 @@ where
             external_subscription,
         ));
 
+        if self.state.follows_system_layout() {
+            subscriptions.push(Subscription::run(watch_desktop_layout));
+        }
+
         Subscription::batch(subscriptions).map(|m| m.into())
     }
 
@@ -411,10 +416,10 @@ where
                 task = task.chain(self.state.on_layout_event(event));
             }
             Message::KeyEvent(event) => {
-                task = task.chain(self.state.keyboard_mut().on_key_event(event).map_task());
+                task = task.chain(self.state.on_key_event(event));
             }
             Message::WindowEvent(event) => {
-                task = task.chain(self.state.window_manager_mut().on_window_event(event));
+                task = task.chain(self.state.on_window_event(event));
             }
             Message::WindowManagerEvent(event) => {
                 let is_update_mode = matches!(event, WindowManagerEvent::UpdateMode(_));
@@ -613,6 +618,60 @@ fn modal<'a>(
             .on_press(on_blur_clicked),
         ));
     stack.into()
+}
+
+fn watch_desktop_layout() -> impl iced::futures::Stream<Item = Message> {
+    iced::stream::channel(1, async move |mut output: mpsc::Sender<Message>| {
+        loop {
+            let result = async {
+                let connection = Connection::session().await?;
+                let proxy = KdeKeyboardLayoutsProxy::new(&connection).await?;
+                let mut layout_changed = proxy.receive_layout_changed().await?;
+                let mut list_changed = proxy.receive_layout_list_changed().await?;
+                let mut owner_changed = proxy.inner().receive_owner_changed().await?;
+                let mut previous = None;
+                loop {
+                    let detected = time::timeout(Duration::from_secs(2), proxy.active_layout())
+                        .await
+                        .ok()
+                        .and_then(Result::ok)
+                        .flatten();
+                    let unavailable = detected.is_none();
+                    if previous.as_ref() != Some(&detected) {
+                        if output
+                            .send(ImEvent::DesktopLayoutChanged(detected.clone()).into())
+                            .await
+                            .is_err()
+                        {
+                            return Ok(());
+                        }
+                        previous = Some(detected);
+                    }
+                    let connected = tokio::select! {
+                        event = layout_changed.next() => event.is_some(),
+                        event = list_changed.next() => event.is_some(),
+                        event = owner_changed.next() => event.is_some(),
+                        _ = time::sleep(Duration::from_secs(5)), if unavailable => true,
+                    };
+                    if !connected {
+                        return Ok::<_, zbus::Error>(());
+                    }
+                }
+            }
+            .await;
+            if let Err(error) = result {
+                tracing::debug!("KDE keyboard layout service unavailable: {error}");
+            }
+            if output
+                .send(ImEvent::DesktopLayoutChanged(None).into())
+                .await
+                .is_err()
+            {
+                break;
+            }
+            time::sleep(Duration::from_secs(5)).await;
+        }
+    })
 }
 
 async fn detect_theme(

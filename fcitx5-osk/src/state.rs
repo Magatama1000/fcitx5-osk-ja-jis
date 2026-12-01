@@ -1,6 +1,7 @@
 use std::{
     borrow::Cow,
     future::Future,
+    rc::Rc,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -17,8 +18,8 @@ use zbus::Result as ZbusResult;
 use crate::{
     app::{self, KeyboardNotification, MapTask, Message, error_with_context},
     config::{Config, ConfigManager, IndicatorDisplay, Placement},
-    layout::{KLength, ToElementCommonParams},
-    store::Store,
+    layout::{KLength, KeyAreaLayout, ToElementCommonParams},
+    store::{AUTO_LAYOUT, Store},
     window::{WindowManager, WindowManagerMode},
 };
 
@@ -52,6 +53,7 @@ pub struct State<WM> {
     theme: Theme,
     color_theme: u32,
     session_manual_mode: Option<bool>,
+    layout_update_pending: bool,
     // record if the keyboard is opened by a force show
     #[getset(get_copy = "pub", get_mut = "pub")]
     force_show: bool,
@@ -69,7 +71,8 @@ impl<WM> State<WM> {
         let store = Store::new();
         let portrait = false;
         // key_area_layout will be updated when cur_im is updated.
-        let key_area_layout = store.key_area_layout_by_im("", portrait);
+        let key_area_layout =
+            store.resolve_layout("", portrait, config.layout_choice(portrait), None);
         let mut state = Self {
             keyboard: KeyboardState::new(
                 config.holding_timeout(),
@@ -92,6 +95,7 @@ impl<WM> State<WM> {
             config: ConfigState::new(config_manager),
             store,
             session_manual_mode: None,
+            layout_update_pending: false,
             force_show: false,
         };
         state
@@ -99,6 +103,13 @@ impl<WM> State<WM> {
             .store(state.is_auto_theme(), Ordering::SeqCst);
         state.sync_theme(None);
         state
+    }
+
+    pub fn follows_system_layout(&self) -> bool {
+        let config = self.config.config();
+        [false, true]
+            .into_iter()
+            .any(|portrait| config.layout_choice(portrait) == AUTO_LAYOUT)
     }
 
     fn is_auto_theme(&self) -> bool {
@@ -189,14 +200,45 @@ where
         task
     }
 
-    fn update_layout_by_im(&mut self, im_name: Option<&str>) -> Option<Task<WM::Message>> {
-        let im_name = im_name
-            .or_else(|| self.im.im_name().map(String::as_str))
-            .unwrap_or_default();
+    pub fn on_key_event(&mut self, event: KeyEvent) -> Task<WM::Message> {
+        let task = self.keyboard.on_key_event(event).map_task();
+        if self.layout_update_pending && !self.keyboard.has_pressed_keys() {
+            self.layout_update_pending = false;
+            task.chain(Task::done(Message::from(LayoutEvent::SyncLayout).into()))
+        } else {
+            task
+        }
+    }
+
+    pub fn on_window_event(&mut self, event: WindowEvent) -> Task<WM::Message> {
+        if matches!(
+            event,
+            WindowEvent::Closed(id)
+                if matches!(self.window_manager.window_type(id), self::window::WindowType::Keyboard)
+        ) {
+            let task = self.keyboard.cancel_pressed_keys().map_task();
+            let window_task = self.window_manager.on_window_event(event);
+            if self.layout_update_pending {
+                self.layout_update_pending = false;
+                return task
+                    .chain(window_task)
+                    .chain(Task::done(Message::from(LayoutEvent::SyncLayout).into()));
+            }
+            return task.chain(window_task);
+        }
+        self.window_manager.on_window_event(event)
+    }
+
+    fn update_layout(&mut self) -> Option<Task<WM::Message>> {
+        // Keep the current widgets until they can deliver the matching release events.
+        if self.keyboard.has_pressed_keys() {
+            self.layout_update_pending = true;
+            return None;
+        }
+        self.layout_update_pending = false;
+        let im_name = self.im.im_name().map(String::as_str).unwrap_or_default();
         let portrait = self.window_manager.is_portrait();
-        let key_area_layout = self
-            .store
-            .key_area_layout_by_im(im_name, self.window_manager.is_portrait());
+        let key_area_layout = self.selected_layout(portrait);
         let width = if portrait {
             self.config().portrait_width()
         } else {
@@ -214,22 +256,24 @@ where
         task
     }
 
-    fn update_cur_im(&mut self, im_name: &str) -> Task<WM::Message> {
-        if self.im.im_name().filter(|n| *n == im_name).is_some() {
-            // Don't update
-            return Message::from_nothing();
-        }
-        if let Some(task) = self.update_layout_by_im(Some(im_name)) {
-            self.im.update_cur_im(im_name);
-            task
-        } else {
-            Message::from_nothing()
-        }
-    }
-
     pub fn on_im_event(&mut self, event: ImEvent) -> Task<WM::Message> {
         match event {
-            ImEvent::UpdateCurrentIm(im) => self.update_cur_im(&im),
+            ImEvent::UpdateCurrentIm(_)
+            | ImEvent::UpdateImListAndCurrentIm(_, _)
+            | ImEvent::DesktopLayoutChanged(_)
+            | ImEvent::DeactivateIm(_) => {
+                let portrait = self.window_manager.is_portrait();
+                let previous_layout = self.selected_layout(portrait);
+                let previous_im = self.im.im_name().cloned();
+                let task = self.im.on_event(event).map_task();
+                if previous_im.as_ref() != self.im.im_name()
+                    || !Rc::ptr_eq(&previous_layout, &self.selected_layout(portrait))
+                {
+                    task.chain(self.update_layout().unwrap_or_else(Message::from_nothing))
+                } else {
+                    task
+                }
+            }
             ImEvent::SelectCandidate(cursor) => self.keyboard.select_candidate(cursor).map_task(),
             // make sure virtual keyboard mode of fcitx5 is activated
             ImEvent::SelectIm(_) => self
@@ -243,7 +287,7 @@ where
 
     pub fn on_layout_event(&mut self, event: LayoutEvent) -> Task<WM::Message> {
         let task = if let LayoutEvent::SyncLayout = event {
-            self.update_layout_by_im(None)
+            self.update_layout()
         } else {
             let task = self.window_manager.on_layout_event(event);
             if self.window_manager.is_setting_shown() {
@@ -271,9 +315,7 @@ where
                     // Update theme after store is changed
                     self.sync_theme(None);
                     // Update layout by cur im after store is changed
-                    let mut task = self
-                        .update_layout_by_im(None)
-                        .unwrap_or_else(Message::from_nothing);
+                    let mut task = self.update_layout().unwrap_or_else(Message::from_nothing);
                     if notify {
                         task = task.chain(Task::done(
                             Message::from(KeyboardNotification::Info("Assets loaded".to_string()))
@@ -309,6 +351,10 @@ pub trait StateExtractor {
     fn theme_names(&self) -> &[String];
 
     fn config(&self) -> &Config;
+
+    fn is_portrait(&self) -> bool;
+
+    fn selected_layout(&self, portrait: bool) -> Rc<KeyAreaLayout>;
 
     fn updatable_fields(&self) -> &[Field];
 
@@ -367,6 +413,19 @@ where
 
     fn config(&self) -> &Config {
         self.config.config()
+    }
+
+    fn is_portrait(&self) -> bool {
+        self.window_manager.is_portrait()
+    }
+
+    fn selected_layout(&self, portrait: bool) -> Rc<KeyAreaLayout> {
+        self.store.resolve_layout(
+            self.im.im_name().map(String::as_str).unwrap_or_default(),
+            portrait,
+            self.config().layout_choice(portrait),
+            self.im.detected_layout(),
+        )
     }
 
     fn updatable_fields(&self) -> &[Field] {

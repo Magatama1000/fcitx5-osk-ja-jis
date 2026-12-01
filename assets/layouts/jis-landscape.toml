@@ -1,0 +1,96 @@
+name = "jis-landscape"
+
+[[elements]]
+height = 6
+spacing = 1
+elements = ["k_zenkaku_hankaku:10", "k_one", "k_two", "k_three", "k_four", "k_five", "k_six", "k_seven", "k_eight", "k_nine", "k_zero", "k_hyphen", "k_caret", "k_yen", "k_backspace:15"]
+
+[[elements]]
+height = 6
+spacing = 1
+elements = ["k_tab:13", "k_q", "k_w", "k_e", "k_r", "k_t", "k_y", "k_u", "k_i", "k_o", "k_p", "k_at", "k_open_bracket", "p:21"]
+
+[[elements]]
+height = 6
+spacing = 1
+elements = ["k_eisu:15", "k_a", "k_s", "k_d", "k_f", "k_g", "k_h", "k_j", "k_k", "k_l", "k_semicolon", "k_colon", "k_close_bracket", "k_enter:19"]
+
+[[elements]]
+height = 6
+spacing = 1
+elements = ["k_left_shift:18", "k_z", "k_x", "k_c", "k_v", "k_b", "k_n", "k_m", "k_comma", "k_dot", "k_slash", "k_ro", "k_right_shift:25"]
+
+[[elements]]
+height = 6
+spacing = 1
+elements = ["k_escape:7", "k_left_ctrl:9", "k_left_super:7", "k_left_alt:7", "k_muhenkan:13", "k_space:35", "k_henkan:11", "k_kana:11", "k_right_alt:7", "k_left_arrow:6", "k_up_arrow:6", "k_down_arrow:6", "k_right_arrow:6"]
+
+[key_mappings]
+k_zenkaku_hankaku = "jis:k_zenkaku_hankaku"
+k_one = "jis:k_one"
+k_two = "jis:k_two"
+k_three = "jis:k_three"
+k_four = "jis:k_four"
+k_five = "jis:k_five"
+k_six = "jis:k_six"
+k_seven = "jis:k_seven"
+k_eight = "jis:k_eight"
+k_nine = "jis:k_nine"
+k_zero = "jis:k_zero"
+k_hyphen = "jis:k_hyphen"
+k_caret = "jis:k_caret"
+k_yen = "jis:k_yen"
+k_backspace = "k_backspace"
+k_tab = "k_tab"
+k_q = "jis:k_q"
+k_w = "jis:k_w"
+k_e = "jis:k_e"
+k_r = "jis:k_r"
+k_t = "jis:k_t"
+k_y = "jis:k_y"
+k_u = "jis:k_u"
+k_i = "jis:k_i"
+k_o = "jis:k_o"
+k_p = "jis:k_p"
+k_at = "jis:k_at"
+k_open_bracket = "jis:k_open_bracket"
+k_eisu = "jis:k_eisu"
+k_a = "jis:k_a"
+k_s = "jis:k_s"
+k_d = "jis:k_d"
+k_f = "jis:k_f"
+k_g = "jis:k_g"
+k_h = "jis:k_h"
+k_j = "jis:k_j"
+k_k = "jis:k_k"
+k_l = "jis:k_l"
+k_semicolon = "jis:k_semicolon"
+k_colon = "jis:k_colon"
+k_close_bracket = "jis:k_close_bracket"
+k_enter = "k_enter"
+k_left_shift = "k_left_shift"
+k_z = "jis:k_z"
+k_x = "jis:k_x"
+k_c = "jis:k_c"
+k_v = "jis:k_v"
+k_b = "jis:k_b"
+k_n = "jis:k_n"
+k_m = "jis:k_m"
+k_comma = "jis:k_comma"
+k_dot = "jis:k_dot"
+k_slash = "jis:k_slash"
+k_ro = "jis:k_ro"
+k_right_shift = "k_right_shift"
+k_escape = "k_escape"
+k_left_ctrl = "k_left_ctrl"
+k_left_super = "k_left_super"
+k_left_alt = "k_left_alt"
+k_muhenkan = "jis:k_muhenkan"
+k_space = "k_space"
+k_henkan = "jis:k_henkan"
+k_kana = "jis:k_kana"
+k_right_alt = "k_right_alt"
+k_left_arrow = "jis:k_left_arrow"
+k_up_arrow = "jis:k_up_arrow"
+k_down_arrow = "jis:k_down_arrow"
+k_right_arrow = "jis:k_right_arrow"

@@ -94,6 +94,7 @@ enum Fcitx5Hidden {
 
 pub struct KeyboardState {
     id: u8,
+    layout_name: String,
     primary_text_size_u: u32,
     secondary_text_size_u: u32,
     font: Font,
@@ -125,6 +126,7 @@ impl KeyboardState {
     ) -> Self {
         let mut res = Self {
             id: 0,
+            layout_name: String::new(),
             primary_text_size_u: Default::default(),
             secondary_text_size_u: Default::default(),
             font: Default::default(),
@@ -159,6 +161,10 @@ impl KeyboardState {
             .filter_map(|(k, v)| store.key(v).map(|key| (k.clone(), key.clone())))
             .collect();
         self.pressed_keys.clear();
+        if self.layout_name != *key_area_layout.name() {
+            self.layout_name.clone_from(key_area_layout.name());
+            self.view_flags = 0;
+        }
         self.holding_key_state = None;
         self.font = key_area_layout
             .font()
@@ -258,6 +264,41 @@ impl KeyboardState {
                 self.push_front_custom_action_candidates(serial, candidates)
             }
         }
+    }
+
+    pub(super) fn has_pressed_keys(&self) -> bool {
+        !self.pressed_keys.is_empty()
+    }
+
+    pub(super) fn cancel_pressed_keys(&mut self) -> Task<Message> {
+        let time = now();
+        let requests: Vec<_> = self
+            .pressed_keys
+            .drain()
+            .filter_map(|(_, key)| {
+                let key_value = key.selected_key_value;
+                match to_modifier_state(&key_value) {
+                    ModifierState::NoState | ModifierState::Shift | ModifierState::CapsLock => None,
+                    _ => Some(ProcessKeyEventRequest {
+                        key_value,
+                        is_release: true,
+                        time,
+                    }),
+                }
+            })
+            .collect();
+        self.view_flags &= ModifierState::CapsLock as u32;
+        self.holding_key_state = None;
+        if requests.is_empty() {
+            return Message::nothing();
+        }
+        self.keyboard_backend
+            .process_key_events(&mut self.keyboard_backend_state, requests, self.font)
+            .map(|result| {
+                result.unwrap_or_else(|error| {
+                    app::error_with_context(error, "release keys when the keyboard closes")
+                })
+            })
     }
 
     pub fn on_key_event(&mut self, event: KeyEvent) -> Task<Message> {
@@ -360,9 +401,11 @@ impl KeyboardState {
                         // set key_value to the primary one.
                         let is_shift_set = ModifierState::Shift.is_set(self.view_flags);
                         let is_caps_lock_set = ModifierState::CapsLock.is_set(self.view_flags);
+                        let is_alt_set = ModifierState::Alt.is_set(self.view_flags);
                         key_state.selected_key_value = holding_key_state
                             .key
-                            .key_value(is_shift_set, is_caps_lock_set);
+                            .key_value(is_shift_set, is_caps_lock_set, is_alt_set)
+                            .clone();
                     }
                 }
             }
@@ -386,6 +429,7 @@ impl KeyboardState {
         let (content, press_cb, release_cb) = if let Some(key) = self.keys.get(&*key_name) {
             let is_shift_set = ModifierState::Shift.is_set(self.view_flags);
             let is_caps_lock_set = ModifierState::CapsLock.is_set(self.view_flags);
+            let is_alt_set = ModifierState::Alt.is_set(self.view_flags);
             let secondary_height = inner_height / 3;
             let primary_height = inner_height - secondary_height;
             // It's related to the conversion between float and int, if we don't minus 1, it may
@@ -396,60 +440,111 @@ impl KeyboardState {
             let primary_text_size = (primary_height - 1)
                 .val()
                 .min((self.primary_text_size_u * unit).val());
-            let mut column: Column<Message> = Column::new();
-            let primary_key_value = key.primary();
-            let secondary_key_values = key.secondaries();
-            let (primary, secondary) = if is_shift_set ^ is_caps_lock_set {
-                (
-                    secondary_key_values.first().unwrap_or(primary_key_value),
-                    secondary_key_values.first().map(|_| primary_key_value),
+            let column = if let Some(kana) = key.kana() {
+                let primary = key.primary();
+                let main_width = inner_width / 1.8;
+                let kana_width = inner_width - main_width;
+                let legend = |symbol, font, width: KLength, height, size: f32, align_x| {
+                    Text::new(symbol)
+                        .shaping(Shaping::Advanced)
+                        .font(font)
+                        .width(width)
+                        .height(height)
+                        .size(size.min((width - 1).val()).max(1.0))
+                        .align_x(align_x)
+                        .align_y(Vertical::Bottom)
+                };
+                let mut column = Column::new();
+                if let Some(shift) = key.secondaries().first()
+                    && !shift.symbol().eq_ignore_ascii_case(primary.symbol())
+                {
+                    column = column.push(legend(
+                        shift.symbol(),
+                        shift.font().unwrap_or(self.font),
+                        inner_width,
+                        secondary_height,
+                        secondary_text_size,
+                        Horizontal::Left,
+                    ));
+                } else {
+                    column = column.push(iced::widget::Space::new().height(secondary_height));
+                }
+                column.push(
+                    Row::new()
+                        .push(legend(
+                            primary.symbol(),
+                            primary.font().unwrap_or(self.font),
+                            main_width,
+                            primary_height,
+                            primary_text_size,
+                            Horizontal::Left,
+                        ))
+                        .push(legend(
+                            kana,
+                            self.font,
+                            kana_width,
+                            primary_height,
+                            secondary_text_size,
+                            Horizontal::Right,
+                        )),
                 )
             } else {
-                (primary_key_value, secondary_key_values.first())
-            };
-            let middle = Text::new(primary.symbol())
-                .shaping(Shaping::Advanced)
-                .font(primary.font().unwrap_or(self.font));
-            let mut top = Row::new().spacing(unit / 2.);
-            let mut has_secondary = false;
-            for secondary in secondary
-                .into_iter()
-                .chain(secondary_key_values.iter().skip(1))
-            {
-                has_secondary = true;
-                let text = Text::new(secondary.symbol())
-                    .font(secondary.font().unwrap_or(self.font))
+                let mut column: Column<Message> = Column::new();
+                let primary_key_value = key.primary();
+                let secondary_key_values = key.secondaries();
+                let (primary, secondary) = if is_shift_set ^ is_caps_lock_set {
+                    (
+                        secondary_key_values.first().unwrap_or(primary_key_value),
+                        secondary_key_values.first().map(|_| primary_key_value),
+                    )
+                } else {
+                    (primary_key_value, secondary_key_values.first())
+                };
+                let middle = Text::new(primary.symbol())
                     .shaping(Shaping::Advanced)
-                    .height(secondary_height)
-                    .size(secondary_text_size)
-                    .align_y(Vertical::Center);
-                top = top.push(text);
-            }
-            let key_value = key.key_value(is_shift_set, is_caps_lock_set);
-            if has_secondary {
-                column = column
-                    .push(Container::new(top).align_right(inner_width))
-                    .push(
+                    .font(primary.font().unwrap_or(self.font));
+                let mut top = Row::new().spacing(unit / 2.);
+                let mut has_secondary = false;
+                for secondary in secondary
+                    .into_iter()
+                    .chain(secondary_key_values.iter().skip(1))
+                {
+                    has_secondary = true;
+                    let text = Text::new(secondary.symbol())
+                        .font(secondary.font().unwrap_or(self.font))
+                        .shaping(Shaping::Advanced)
+                        .height(secondary_height)
+                        .size(secondary_text_size)
+                        .align_y(Vertical::Center);
+                    top = top.push(text);
+                }
+                if has_secondary {
+                    column = column
+                        .push(Container::new(top).align_right(inner_width))
+                        .push(
+                            middle
+                                .width(inner_width)
+                                .height(primary_height)
+                                .size(primary_text_size)
+                                .align_y(Vertical::Center)
+                                .align_x(Horizontal::Center),
+                        );
+                } else {
+                    // If there is no secondary, set it in the middle of the key
+                    column = column.push(
                         middle
                             .width(inner_width)
-                            .height(primary_height)
+                            .height(inner_height)
                             .size(primary_text_size)
                             .align_y(Vertical::Center)
                             .align_x(Horizontal::Center),
                     );
-            } else {
-                // If there is no secondary, set it in the middle of the key
-                column = column.push(
-                    middle
-                        .width(inner_width)
-                        .height(inner_height)
-                        .size(primary_text_size)
-                        .align_y(Vertical::Center)
-                        .align_x(Horizontal::Center),
-                );
-            }
+                }
+                column
+            };
+            let key_value = key.key_value(is_shift_set, is_caps_lock_set, is_alt_set);
             let id = self.id;
-            let common = KeyEventCommon::new(id, key_name, key_value);
+            let common = KeyEventCommon::new(id, key_name, key_value.clone());
             (
                 Element::from(column),
                 Some({
@@ -493,6 +588,7 @@ impl KeyboardState {
 
         let is_shift_set = ModifierState::Shift.is_set(self.view_flags);
         let is_caps_lock_set = ModifierState::CapsLock.is_set(self.view_flags);
+        let is_alt_set = ModifierState::Alt.is_set(self.view_flags);
 
         let key = &holding_key_state.key;
         let mut row = Row::new();
@@ -505,15 +601,8 @@ impl KeyboardState {
             row = row.push(self.new_popup_key(holding_key_state, key.primary(), unit));
             popup_key_area_width += self.popup_key_width_u * unit;
         } else {
-            if Key::is_shifted(is_shift_set, is_caps_lock_set) {
-                if let Some(first) = key.secondaries().first() {
-                    row = row.push(self.new_popup_key(holding_key_state, first, unit));
-                } else {
-                    row = row.push(self.new_popup_key(holding_key_state, key.primary(), unit));
-                }
-            } else {
-                row = row.push(self.new_popup_key(holding_key_state, key.primary(), unit));
-            }
+            let key_value = key.key_value(is_shift_set, is_caps_lock_set, is_alt_set);
+            row = row.push(self.new_popup_key(holding_key_state, key_value, unit));
             popup_key_area_width += self.popup_key_width_u * unit;
         }
 
@@ -1205,21 +1294,9 @@ impl KeyboardBackend {
                 // if we fetch input methods and current input method in two message, in some cases, we will update current input method first. And it will fail because there is no input methods. So we put them in a call.
                 let group_info = s.full_input_method_group_info("").await?;
                 let input_method = s.current_input_method().await?;
-                Ok(
-                    ImEvent::UpdateImListAndCurrentIm(
-                        group_info.into_input_methods(),
-                        input_method,
-                    )
-                    .into(),
-                )
+                Ok(ImEvent::UpdateImListAndCurrentIm(group_info, input_method).into())
             },
         )
-    }
-
-    pub fn current_input_method(&self) -> Task<ZbusResult<String>> {
-        super::dbus_task(Cow::Borrowed(&self.controller), |s| async move {
-            s.current_input_method().await
-        })
     }
 
     pub fn set_current_im(&self, im: String) -> Task<ZbusResult<()>> {
@@ -1338,11 +1415,16 @@ impl KeyboardBackend {
                     // So I add keycodes to each key, if the key event
                     // contains a key code, I will send the key code instead
                     // of key value to fcitx5.
-                    let (keycode, modifiers) = if let Some(keycode) = req.key_value.keycode() {
-                        (keycode, 0)
-                    } else {
-                        // TODO how will modifiers be used?
-                        (0, m)
+                    let keycode = req.key_value.keycode().unwrap_or(0);
+                    // Fcitx may use the event's modifier mask independently of the
+                    // synthetic Shift events, e.g. when Mozc reads shifted kana.
+                    let event_modifiers = match (keycode, modifier_state) {
+                        (0, _) => m,
+                        (_, ModifierState::NoState) => {
+                            let shift = ModifierState::Shift as u32;
+                            if keycode < 0 { m | shift } else { m & !shift }
+                        }
+                        _ => 0,
                     };
 
                     let should_shift_release =
@@ -1377,7 +1459,7 @@ impl KeyboardBackend {
                         .process_key_event(
                             req.key_value.keysym().raw(),
                             keycode.unsigned_abs() as u32,
-                            modifiers,
+                            event_modifiers,
                             req.is_release,
                             // timestamp with millisecond granularity
                             req.time as u32,

@@ -227,6 +227,16 @@ fn default_modifier_workaround_keycodes() -> Vec<u16> {
     ]
 }
 
+impl Config {
+    pub fn layout_choice(&self, portrait: bool) -> &str {
+        if portrait {
+            self.default_portrait_layout()
+        } else {
+            self.default_landscape_layout()
+        }
+    }
+}
+
 pub struct ConfigManager {
     _path: Option<PathBuf>,
     config: Config,

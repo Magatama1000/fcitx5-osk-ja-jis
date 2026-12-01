@@ -1,0 +1,101 @@
+name = "us-kana-portrait"
+min_toolbar_height = 10
+popup_key_height = 10
+
+[[elements]]
+height = 8
+spacing = 1
+elements = ["k_one:9", "k_two:9", "k_three:9", "k_four:9", "k_five:9", "k_six:9", "k_seven:9", "k_eight:9", "k_nine:9", "k_zero:9"]
+
+[[elements]]
+height = 8
+spacing = 1
+elements = ["k_q:9", "k_w:9", "k_e:9", "k_r:9", "k_t:9", "k_y:9", "k_u:9", "k_i:9", "k_o:9", "k_p:9"]
+
+[[elements]]
+height = 8
+spacing = 1
+elements = ["k_a:9", "k_s:9", "k_d:9", "k_f:9", "k_g:9", "k_h:9", "k_j:9", "k_k:9", "k_l:9", "k_enter:9"]
+
+[[elements]]
+height = 8
+spacing = 1
+elements = ["k_left_shift:9", "k_z:9", "k_x:9", "k_c:9", "k_v:9", "k_b:9", "k_n:9", "k_m:9", "k_slash:9", "k_backspace:9"]
+
+[[elements]]
+height = 8
+spacing = 1
+elements = ["k_grave_accent:9", "k_hyphen:9", "k_equals:9", "k_open_bracket:9", "k_close_bracket:9", "k_backslash:9", "k_semicolon:9", "k_apostrophe:9", "k_comma:9", "k_dot:9"]
+
+[[elements]]
+height = 8
+spacing = 1
+elements = ["k_escape:9", "k_tab:9", "k_caps_lock:9", "k_left_ctrl:9", "k_left_alt:9", "k_left_super:9", "k_left_arrow:9", "k_up_arrow:9", "k_down_arrow:9", "k_right_arrow:9"]
+
+[[elements]]
+height = 8
+spacing = 1
+elements = ["k_space:99"]
+
+[key_mappings]
+k_one = "us-kana:k_one"
+k_two = "us-kana:k_two"
+k_three = "us-kana:k_three"
+k_four = "us-kana:k_four"
+k_five = "us-kana:k_five"
+k_six = "us-kana:k_six"
+k_seven = "us-kana:k_seven"
+k_eight = "us-kana:k_eight"
+k_nine = "us-kana:k_nine"
+k_zero = "us-kana:k_zero"
+k_q = "us-kana:k_q"
+k_w = "us-kana:k_w"
+k_e = "us-kana:k_e"
+k_r = "us-kana:k_r"
+k_t = "us-kana:k_t"
+k_y = "us-kana:k_y"
+k_u = "us-kana:k_u"
+k_i = "us-kana:k_i"
+k_o = "us-kana:k_o"
+k_p = "us-kana:k_p"
+k_a = "us-kana:k_a"
+k_s = "us-kana:k_s"
+k_d = "us-kana:k_d"
+k_f = "us-kana:k_f"
+k_g = "us-kana:k_g"
+k_h = "us-kana:k_h"
+k_j = "us-kana:k_j"
+k_k = "us-kana:k_k"
+k_l = "us-kana:k_l"
+k_enter = "k_enter"
+k_left_shift = "k_left_shift"
+k_z = "us-kana:k_z"
+k_x = "us-kana:k_x"
+k_c = "us-kana:k_c"
+k_v = "us-kana:k_v"
+k_b = "us-kana:k_b"
+k_n = "us-kana:k_n"
+k_m = "us-kana:k_m"
+k_slash = "us-kana:k_slash"
+k_backspace = "k_backspace"
+k_grave_accent = "us-kana:k_grave_accent"
+k_hyphen = "us-kana:k_hyphen"
+k_equals = "us-kana:k_equals"
+k_open_bracket = "us-kana:k_open_bracket"
+k_close_bracket = "us-kana:k_close_bracket"
+k_backslash = "us-kana:k_backslash"
+k_semicolon = "us-kana:k_semicolon"
+k_apostrophe = "us-kana:k_apostrophe"
+k_comma = "us-kana:k_comma"
+k_dot = "us-kana:k_dot"
+k_escape = "k_escape"
+k_tab = "k_tab"
+k_caps_lock = "k_caps_lock"
+k_left_ctrl = "k_left_ctrl"
+k_left_alt = "k_left_alt"
+k_left_super = "k_left_super"
+k_left_arrow = "us-kana:k_left_arrow"
+k_up_arrow = "us-kana:k_up_arrow"
+k_down_arrow = "us-kana:k_down_arrow"
+k_right_arrow = "us-kana:k_right_arrow"
+k_space = "k_space"

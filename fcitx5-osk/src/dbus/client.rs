@@ -1,7 +1,9 @@
 use std::{
     collections::HashMap,
+    env,
     fmt::{Debug, Formatter, Result as FmtResult},
     mem::MaybeUninit,
+    path::PathBuf,
     sync::Arc,
     time::Duration,
 };
@@ -15,7 +17,7 @@ use zbus::{Connection, Result as ZbusResult, fdo, zvariant::OwnedValue};
 use zvariant::Type;
 
 /// "sssa{sv}a(sssssssbsa{sv})"
-#[derive(Debug, Deserialize, Getters, Type)]
+#[derive(Clone, Debug, Deserialize, Getters, Type)]
 pub struct InputMethodGroupInfo {
     #[allow(unused)]
     #[getset(get = "pub")]
@@ -106,6 +108,78 @@ impl InputMethodInfo {
             _unknown_field1: Default::default(),
         }
     }
+}
+
+#[zbus::proxy(
+    default_service = "org.kde.keyboard",
+    default_path = "/Layouts",
+    interface = "org.kde.KeyboardLayouts"
+)]
+pub trait KdeKeyboardLayouts {
+    fn get_layout(&self) -> ZbusResult<u32>;
+    fn get_layouts_list(&self) -> ZbusResult<Vec<(String, String, String)>>;
+
+    #[zbus(signal)]
+    fn layout_changed(&self, index: u32) -> ZbusResult<()>;
+
+    #[zbus(signal)]
+    fn layout_list_changed(&self) -> ZbusResult<()>;
+}
+
+impl KdeKeyboardLayoutsProxy<'_> {
+    pub async fn active_layout(&self) -> ZbusResult<Option<String>> {
+        let layouts = self.get_layouts_list().await?;
+        let index = self.get_layout().await? as usize;
+        let Some((name, _, _)) = layouts.get(index).filter(|(name, _, _)| !name.is_empty()) else {
+            return Ok(None);
+        };
+        // KDE D-Bus exposes only the base XKB layout codes. Use the configured
+        // variant when the configuration and the live layout list agree.
+        let config_dir = env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")));
+        if let Some(path) = config_dir.map(|dir| dir.join("kxkbrc"))
+            && let Ok(contents) = tokio::fs::read_to_string(path).await
+            && let Some(variant) = kde_layout_variant(&contents, &layouts, index)
+        {
+            return Ok(Some(format!("{name}-{variant}")));
+        }
+        Ok(Some(name.clone()))
+    }
+}
+
+fn kde_layout_variant<'a>(
+    contents: &'a str,
+    live: &[(String, String, String)],
+    index: usize,
+) -> Option<&'a str> {
+    let mut in_layout_section = false;
+    let mut configured = None;
+    let mut variants = None;
+    let mut enabled = false;
+    for line in contents.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_layout_section = line == "[Layout]";
+        } else if in_layout_section && let Some((key, value)) = line.split_once('=') {
+            match key.trim() {
+                "Use" => enabled = value.trim() == "true",
+                "LayoutList" => configured = Some(value.trim()),
+                "VariantList" => variants = Some(value.trim()),
+                _ => {}
+            }
+        }
+    }
+    if enabled
+        && configured?
+            .split(',')
+            .eq(live.iter().map(|(name, _, _)| name.as_str()))
+    {
+        return variants?
+            .split(',')
+            .nth(index)
+            .filter(|variant| !variant.is_empty());
+    }
+    None
 }
 
 /// make fcitx5 replaceable
@@ -440,4 +514,22 @@ impl IFcitx5VirtualKeyboardBackendService for WorkaroundFcitx5VirtualKeyboardBac
 pub trait FdoPortalSettingsService {
     #[tracing::instrument(level = "debug", skip(self), err, ret)]
     fn read_one(&self, namespace: &str, key: &str) -> ZbusResult<OwnedValue>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::kde_layout_variant;
+
+    #[test]
+    fn uses_kde_variants_only_for_a_matching_live_list() {
+        let config = "[Layout]\nUse=true\nLayoutList=us,jp\nVariantList=,kana";
+        let layout = |name: &str| (name.to_owned(), String::new(), String::new());
+        let live = [layout("us"), layout("jp")];
+        assert_eq!(kde_layout_variant(config, &live, 0), None);
+        assert_eq!(kde_layout_variant(config, &live, 1), Some("kana"));
+        assert_eq!(
+            kde_layout_variant(config, &[layout("jp"), layout("us")], 0),
+            None
+        );
+    }
 }

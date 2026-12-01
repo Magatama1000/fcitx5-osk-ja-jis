@@ -14,6 +14,7 @@ use crate::{
     dbus::server::ImPanelEvent,
     layout::KLength,
     state::{ImEvent, LayoutEvent, StateExtractor, StoreEvent, ThemeEvent, WindowManagerEvent},
+    store::AUTO_LAYOUT,
     window::WindowManagerMode,
 };
 
@@ -472,6 +473,9 @@ impl ConfigState {
         Self {
             config_manager,
             updatable_fields: vec![
+                layout_field(false),
+                layout_field(true),
+                layout_status_field(),
                 Field {
                     name: "Width",
                     id: "width",
@@ -715,6 +719,14 @@ impl ConfigState {
                 set_portrait_width,
                 |_| Message::from(ImEvent::ResetCandidateCursor)
             },
+            @LandscapeLayout => {
+                config_eq!(default_landscape_layout), set_default_landscape_layout,
+                |_| Message::from(LayoutEvent::SyncLayout)
+            },
+            @PortraitLayout => {
+                config_eq!(default_portrait_layout), set_default_portrait_layout,
+                |_| Message::from(LayoutEvent::SyncLayout)
+            },
             @Placement => {config_eq!(placement), set_placement},
             @IndicatorDisplay => {config_eq!(indicator_display), set_indicator_display},
             @Theme => {
@@ -769,6 +781,88 @@ impl ConfigState {
             self.config_manager.try_write();
         }
         message.map(Task::done).unwrap_or_else(Message::nothing)
+    }
+}
+
+fn layout_variants(
+    state: &dyn StateExtractor,
+    portrait: bool,
+) -> (
+    Vec<ValueAndDescription<String>>,
+    Option<ValueAndDescription<String>>,
+) {
+    let current = state.config().layout_choice(portrait);
+    let variants: Vec<_> = state
+        .store()
+        .layout_choices(portrait)
+        .into_iter()
+        .map(|(value, desc)| ValueAndDescription { value, desc })
+        .collect();
+    let selected = variants
+        .iter()
+        .find(|item| item.value == current)
+        .cloned()
+        .or_else(|| {
+            Some(ValueAndDescription {
+                value: current.to_owned(),
+                desc: current.to_owned(),
+            })
+        });
+    (variants, selected)
+}
+
+fn layout_field(portrait: bool) -> Field {
+    Field {
+        name: if portrait {
+            "Portrait Layout"
+        } else {
+            "Landscape Layout"
+        },
+        id: if portrait {
+            "portrait_layout"
+        } else {
+            "landscape_layout"
+        },
+        typ: DynamicEnumDesc::<String> {
+            variants_and_selected: if portrait {
+                |state| layout_variants(state, true)
+            } else {
+                |state| layout_variants(state, false)
+            },
+            is_enabled: |_| true,
+            on_selected: if portrait {
+                |_, item| UpdateConfigEvent::PortraitLayout(item.value).into()
+            } else {
+                |_, item| UpdateConfigEvent::LandscapeLayout(item.value).into()
+            },
+        }
+        .into(),
+        should_display: default_should_display,
+    }
+}
+
+fn layout_status_field() -> Field {
+    Field {
+        name: "Auto Layout",
+        id: "layout_status",
+        typ: DynamicEnumDesc::<String> {
+            variants_and_selected: |state| {
+                let detected = state.im().detected_layout().unwrap_or("Unknown");
+                let active = state.selected_layout(state.is_portrait());
+                let label = state.store().layout_label(active.name());
+                (
+                    Vec::new(),
+                    Some(ValueAndDescription {
+                        value: String::new(),
+                        desc: format!("{detected} → {label}"),
+                    }),
+                )
+            },
+            is_enabled: |_| false,
+            on_selected: |_, _| Message::Nothing,
+        }
+        .into(),
+        should_display: |state| state.config().layout_choice(state.is_portrait()) == AUTO_LAYOUT,
     }
 }
 
@@ -844,6 +938,8 @@ fn output_name(name: String, description: String) -> ValueAndDescription<String>
 pub enum UpdateConfigEvent {
     LandscapeWidth(KLength),
     PortraitWidth(KLength),
+    LandscapeLayout(String),
+    PortraitLayout(String),
     Placement(Placement),
     IndicatorDisplay(IndicatorDisplay),
     Theme(String),

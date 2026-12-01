@@ -4,12 +4,17 @@ use iced::{Font, Task};
 
 use crate::{
     app::{self, Message},
-    dbus::{client::InputMethodInfo, server::CandidateAreaState as Fcitx5CandidateAreaState},
+    dbus::{
+        client::{InputMethodGroupInfo, InputMethodInfo},
+        server::CandidateAreaState as Fcitx5CandidateAreaState,
+    },
     state::KeyboardBackend,
 };
 
 pub struct ImState {
-    cur_im: Option<Rc<InputMethodInfo>>,
+    cur_im: Option<String>,
+    group_layout: String,
+    desktop_layout: Option<String>,
     ims: HashMap<String, Rc<InputMethodInfo>>,
     im_names: Vec<String>,
     candidate_area_state: CandidateAreaState,
@@ -19,7 +24,9 @@ pub struct ImState {
 impl ImState {
     pub fn new(keyboard_backend: KeyboardBackend) -> Self {
         Self {
-            cur_im: Default::default(),
+            cur_im: None,
+            group_layout: String::new(),
+            desktop_layout: None,
             ims: Default::default(),
             im_names: Default::default(),
             candidate_area_state: Default::default(),
@@ -37,7 +44,18 @@ impl ImState {
     }
 
     pub fn im_name(&self) -> Option<&String> {
-        self.cur_im.as_ref().map(|im| im.unique_name())
+        self.cur_im.as_ref()
+    }
+
+    pub fn detected_layout(&self) -> Option<&str> {
+        let im = self.im_name().map(String::as_str).unwrap_or_default();
+        let item_layout = self.ims.get(im).map(|item| item.layout().as_str());
+        effective_keyboard_layout(
+            im,
+            item_layout,
+            &self.group_layout,
+            self.desktop_layout.as_deref(),
+        )
     }
 
     pub fn update_candidate_area_state(&mut self, state: Arc<Fcitx5CandidateAreaState>) {
@@ -66,10 +84,7 @@ impl ImState {
             return;
         }
 
-        self.cur_im = self.ims.get(unique_name).cloned();
-        if self.cur_im.is_none() {
-            tracing::warn!("unable to find im: {}", unique_name);
-        }
+        self.cur_im = (!unique_name.is_empty()).then(|| unique_name.to_owned());
         self.candidate_area_state.reset();
     }
 
@@ -78,18 +93,20 @@ impl ImState {
     }
 
     fn deactivate(&mut self, im: &str) {
-        if self.cur_im.take_if(|i| i.unique_name() == im).is_some() {
+        if self.cur_im.take_if(|i| i == im).is_some() {
             self.candidate_area_state.reset();
         }
     }
 
     pub(super) fn on_event(&mut self, event: ImEvent) -> Task<Message> {
         match event {
-            ImEvent::UpdateImListAndCurrentIm(ims, im) => {
-                self.update_ims(ims);
+            ImEvent::UpdateImListAndCurrentIm(group, im) => {
+                self.group_layout = group.default_layout().clone();
+                self.update_ims(group.into_input_methods());
                 self.update_cur_im(&im);
             }
             ImEvent::UpdateCurrentIm(im) => self.update_cur_im(&im),
+            ImEvent::DesktopLayoutChanged(layout) => self.desktop_layout = layout,
             ImEvent::SelectIm(im) => return self.select_im(im),
             ImEvent::DeactivateIm(im) => {
                 // TODO? other logic
@@ -98,7 +115,6 @@ impl ImState {
             ImEvent::SyncImList => {
                 return self.keyboard_backend.sync_input_methods_and_current_im();
             }
-            ImEvent::SyncCurrentIm => return self.sync_current_input_method(),
             ImEvent::ResetCandidateCursor => self.reset_candidate_cursor(),
             ImEvent::PrevCandidates => {
                 if let Some(page_index) = self.candidate_area_state.prev() {
@@ -120,15 +136,6 @@ impl ImState {
 impl ImState {
     pub(super) fn update_keyboard_backend(&mut self, keyboard_backend: KeyboardBackend) {
         self.keyboard_backend = keyboard_backend;
-    }
-
-    fn sync_current_input_method(&self) -> Task<Message> {
-        self.keyboard_backend
-            .current_input_method()
-            .map(|r| match r {
-                Ok(input_method) => ImEvent::UpdateCurrentIm(input_method).into(),
-                Err(e) => app::error_with_context(e, "get current input method failed"),
-            })
     }
 
     fn select_im(&self, im: String) -> Task<Message> {
@@ -155,6 +162,25 @@ impl ImState {
                 Err(e) => app::error_with_context(e, "next page failed"),
             })
     }
+}
+
+fn effective_keyboard_layout<'a>(
+    im: &'a str,
+    item_layout: Option<&'a str>,
+    group_layout: &'a str,
+    desktop_layout: Option<&'a str>,
+) -> Option<&'a str> {
+    let input_layout = item_layout.filter(|layout| !layout.is_empty()).or_else(|| {
+        im.strip_prefix("keyboard-")
+            .filter(|layout| !layout.is_empty())
+    });
+    // Fcitx uses its own XKB state only for an IM layout that differs from the group.
+    if let Some(layout) = input_layout.filter(|layout| *layout != group_layout) {
+        return Some(layout);
+    }
+    desktop_layout
+        .filter(|layout| !layout.is_empty())
+        .or_else(|| (!group_layout.is_empty()).then_some(group_layout))
 }
 
 #[derive(Default)]
@@ -262,8 +288,8 @@ impl CandidateAreaState {
 #[derive(Clone, Debug)]
 pub enum ImEvent {
     SyncImList,
-    SyncCurrentIm,
-    UpdateImListAndCurrentIm(Vec<InputMethodInfo>, String),
+    UpdateImListAndCurrentIm(InputMethodGroupInfo, String),
+    DesktopLayoutChanged(Option<String>),
     UpdateCurrentIm(String),
     SelectIm(String),
     DeactivateIm(String),
@@ -276,5 +302,39 @@ pub enum ImEvent {
 impl From<ImEvent> for Message {
     fn from(value: ImEvent) -> Self {
         Self::ImEvent(value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::effective_keyboard_layout;
+
+    #[test]
+    fn prefers_the_layout_used_by_fcitx() {
+        assert_eq!(
+            effective_keyboard_layout("mozc", None, "jp", Some("jp")),
+            Some("jp")
+        );
+        assert_eq!(
+            effective_keyboard_layout("keyboard-jp", Some(""), "jp", Some("jp")),
+            Some("jp")
+        );
+        assert_eq!(
+            effective_keyboard_layout("mozc", Some("us"), "jp", Some("jp")),
+            Some("us")
+        );
+        assert_eq!(
+            effective_keyboard_layout("keyboard-us", None, "jp", Some("jp")),
+            Some("us")
+        );
+        assert_eq!(
+            effective_keyboard_layout("mozc", Some("jp"), "jp", Some("us")),
+            Some("us")
+        );
+        assert_eq!(
+            effective_keyboard_layout("mozc", Some(""), "jp", None),
+            Some("jp")
+        );
+        assert_eq!(effective_keyboard_layout("", None, "", None), None);
     }
 }
