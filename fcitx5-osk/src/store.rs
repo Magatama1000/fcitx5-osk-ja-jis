@@ -37,9 +37,9 @@ pub(crate) trait IdAndConfigPath {
 pub struct Store {
     theme_names: Vec<String>,
     themes: HashMap<String, IcedTheme>,
-    default_key_area_layouts: (Rc<KeyAreaLayout>, Rc<KeyAreaLayout>),
+    builtin_key_area_layouts: (Rc<KeyAreaLayout>, Rc<KeyAreaLayout>),
     key_area_layouts: HashMap<String, Rc<KeyAreaLayout>>,
-    default_key_set: Rc<KeySet>,
+    builtin_key_set: Rc<KeySet>,
     key_sets: HashMap<String, Rc<KeySet>>,
     custom_actions: HashMap<String, Rc<CustomAction>>,
     im_layout_mapping: HashMap<String, HashMap<String, String>>,
@@ -56,27 +56,27 @@ impl Store {
         let mut theme_names = themes.values().map(|t| t.to_string()).collect::<Vec<_>>();
         theme_names.sort_unstable();
         theme_names.insert(0, "Auto".to_string());
-        let default_landscape_key_area_layout = Rc::new(
-            init_default(default_value::DEFAULT_LANDSCAPE_KEY_AREA_LAYOUT_TOML)
-                .expect("Unable to load default_landscape_key_area_layout"),
+        let builtin_landscape_key_area_layout = Rc::new(
+            init_default::<KeyAreaLayout>(default_value::DEFAULT_LANDSCAPE_KEY_AREA_LAYOUT_TOML)
+                .expect("Unable to load builtin_landscape_key_area_layout"),
         );
-        let default_portrait_key_area_layout = Rc::new(
-            init_default(default_value::DEFAULT_PORTRAIT_KEY_AREA_LAYOUT_TOML)
-                .expect("Unable to load default_portrait_key_area_layout"),
+        let builtin_portrait_key_area_layout = Rc::new(
+            init_default::<KeyAreaLayout>(default_value::DEFAULT_PORTRAIT_KEY_AREA_LAYOUT_TOML)
+                .expect("Unable to load builtin_portrait_key_area_layout"),
         );
-        let default_key_set = Rc::new(
+        let builtin_key_set = Rc::new(
             init_default(default_value::DEFAULT_KEY_SET_TOML)
-                .expect("Unable to load default_key_set"),
+                .expect("Unable to load builtin_key_set"),
         );
         Self {
             theme_names,
             themes,
-            default_key_area_layouts: (
-                default_landscape_key_area_layout,
-                default_portrait_key_area_layout,
+            builtin_key_area_layouts: (
+                builtin_landscape_key_area_layout,
+                builtin_portrait_key_area_layout,
             ),
             key_area_layouts: Default::default(),
-            default_key_set,
+            builtin_key_set,
             key_sets: Default::default(),
             custom_actions: Default::default(),
             im_layout_mapping: Default::default(),
@@ -84,7 +84,7 @@ impl Store {
         }
     }
 
-    pub fn load(config: &Config) -> Result<Self> {
+    pub fn load(&mut self, config: &Config) -> Result<()> {
         let mut themes: HashMap<String, IcedTheme> = IcedTheme::ALL
             .iter()
             .filter(|t| BUILTIN_ICED_THEMES.iter().any(|bt| bt == &t.to_string()))
@@ -102,12 +102,6 @@ impl Store {
         theme_names.sort_unstable();
         theme_names.insert(0, "Auto".to_string());
 
-        let default_landscape_key_area_layout = Rc::new(init_default(
-            default_value::DEFAULT_LANDSCAPE_KEY_AREA_LAYOUT_TOML,
-        )?);
-        let default_portrait_key_area_layout = Rc::new(init_default(
-            default_value::DEFAULT_PORTRAIT_KEY_AREA_LAYOUT_TOML,
-        )?);
         let mut key_area_layouts = init_confs(&xdg_config_folders_if_empty(
             config.key_area_layout_folders(),
             "layouts",
@@ -134,7 +128,6 @@ impl Store {
                 key_area_layouts.insert(name.to_owned(), Rc::new(init_default(source)?));
             }
         }
-        let default_key_set = Rc::new(init_default(default_value::DEFAULT_KEY_SET_TOML)?);
         let mut key_sets = init_confs(&xdg_config_folders_if_empty(
             config.key_set_folders(),
             "key_sets",
@@ -160,20 +153,20 @@ impl Store {
             .iter()
             .map(|(k, v)| (k.clone(), font::load(v)))
             .collect();
-        Ok(Self {
+
+        // replace only when all assets are loaded
+        *self = Self {
             theme_names,
             themes,
-            default_key_area_layouts: (
-                default_landscape_key_area_layout,
-                default_portrait_key_area_layout,
-            ),
             key_area_layouts,
-            default_key_set,
             key_sets,
             custom_actions,
             im_layout_mapping,
             im_font_mapping,
-        })
+            builtin_key_area_layouts: self.builtin_key_area_layouts.clone(),
+            builtin_key_set: self.builtin_key_set.clone(),
+        };
+        Ok(())
     }
 
     pub fn theme_names(&self) -> &[String] {
@@ -186,9 +179,9 @@ impl Store {
 
     fn default_key_area_layout(&self, portrait: bool) -> Rc<KeyAreaLayout> {
         if portrait {
-            self.default_key_area_layouts.1.clone()
+            self.builtin_key_area_layouts.1.clone()
         } else {
-            self.default_key_area_layouts.0.clone()
+            self.builtin_key_area_layouts.0.clone()
         }
     }
 
@@ -202,11 +195,11 @@ impl Store {
                 Some(key_set) => key_set,
                 None => {
                     tracing::warn!("key_set[{}] not found, default is used", key_set);
-                    &self.default_key_set
+                    &self.builtin_key_set
                 }
             }
         } else {
-            &self.default_key_set
+            &self.builtin_key_set
         };
         key_set.keys().get(key_id.key_name())
     }
@@ -402,9 +395,15 @@ mod tests {
         .unwrap()
     }
 
+    fn load_store(settings: &str) -> Store {
+        let mut store = Store::new();
+        store.load(&layout_config(settings)).unwrap();
+        store
+    }
+
     #[test]
     fn jis_layouts_resolve_for_english_and_mozc() {
-        let store = Store::load(&layout_config("")).unwrap();
+        let store = load_store("");
         for (portrait, name) in [(false, "jis-landscape"), (true, "jis-portrait")] {
             for im in ["keyboard-jp", "mozc"] {
                 let layout = store.resolve_layout(im, portrait, name, None);
@@ -442,10 +441,7 @@ mod tests {
 
     #[test]
     fn auto_follows_detection_and_respects_manual_overrides() {
-        let store = Store::load(&layout_config(
-            "[im_layout_mapping.landscape]\nmozc = 'us-kana-landscape'",
-        ))
-        .unwrap();
+        let store = load_store("[im_layout_mapping.landscape]\nmozc = 'us-kana-landscape'");
         assert_eq!(
             store
                 .resolve_layout("keyboard-jp", false, AUTO_LAYOUT, Some("jp"))
@@ -486,7 +482,7 @@ mod tests {
 
     #[test]
     fn us_kana_is_selectable_with_us_key_events() {
-        let store = Store::load(&layout_config("")).unwrap();
+        let store = load_store("");
         for (portrait, name) in [(false, "us-kana-landscape"), (true, "us-kana-portrait")] {
             assert!(
                 store
@@ -515,7 +511,7 @@ mod tests {
 
     #[test]
     fn us_layouts_are_still_the_defaults() {
-        let store = Store::load(&layout_config("")).unwrap();
+        let store = load_store("");
         for (portrait, name) in [(false, "default-landscape"), (true, "default-portrait")] {
             let layout = store.resolve_layout("keyboard-us", portrait, "", None);
             assert_eq!(layout.name(), name);

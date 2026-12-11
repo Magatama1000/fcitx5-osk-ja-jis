@@ -201,6 +201,7 @@ impl LayoutState {
 
 #[derive(Clone, Debug)]
 pub enum LayoutEvent {
+    /// sync layout and whether to update the default layout
     SyncLayout,
     ToggleSetting,
     UpdateQuickActionBarState(QuickActionBarState),

@@ -107,6 +107,7 @@ pub struct RangeDesc<T> {
     init_value: fn(&dyn StateExtractor) -> T,
     min_value: fn(&dyn StateExtractor) -> T,
     max_value: fn(&dyn StateExtractor) -> T,
+    step: fn(&dyn StateExtractor) -> T,
     format: fn(&dyn StateExtractor, T) -> String,
     is_enabled: fn(&dyn StateExtractor) -> bool,
     check: fn(&dyn StateExtractor, value: T) -> bool,
@@ -141,6 +142,10 @@ where
 
     pub fn max_value(&self, state: &dyn StateExtractor) -> T {
         (self.max_value)(state)
+    }
+
+    pub fn step(&self, state: &dyn StateExtractor) -> T {
+        (self.step)(state)
     }
 
     pub fn format(&self, state: &dyn StateExtractor, t: T) -> String {
@@ -483,6 +488,7 @@ impl ConfigState {
                         init_value: |state| state.keyboard_window_size().width.val(),
                         min_value: |_state| 360.,
                         max_value: |state| state.screen_size().width,
+                        step: |_state| 1.,
                         format: |_state, v| format!("{:.1}", v),
                         is_enabled: |_state| true,
                         check: |state, value| value >= 360. && value <= state.screen_size().width,
@@ -678,6 +684,67 @@ impl ConfigState {
                     .into(),
                     should_display: default_should_display,
                 },
+                Field {
+                    name: "Transparent",
+                    id: "transparent",
+                    typ: BoolDesc {
+                        cur_value: |state| state.config().transparent(),
+                        is_enabled: |_state| true,
+                        on_changed: |_, v| Message::from(UpdateConfigEvent::Transparent(v)),
+                    }
+                    .into(),
+                    should_display: default_should_display,
+                },
+                Field {
+                    name: "Primary Alpha",
+                    id: "transparent_primary_alpha",
+                    typ: RangeDesc::<f32> {
+                        init_value: |state| state.config().transparent_primary_alpha(),
+                        min_value: |_state| 0.1,
+                        max_value: |_state| 1.0,
+                        step: |_state| 0.05,
+                        format: |_state, v| format!("{:.2}", v),
+                        is_enabled: |state| state.config().transparent(),
+                        check: |_state, value| (0.1..=1.0).contains(&value),
+                        on_changed: |value| {
+                            if let Ok(v) = value.parse::<f32>() {
+                                Message::from(UpdateConfigEvent::TransparentPrimaryAlpha(v))
+                            } else {
+                                KeyboardNotification::Error(Arc::new(anyhow::anyhow!(
+                                    "{value} is not a f32"
+                                )))
+                                .into()
+                            }
+                        },
+                    }
+                    .into(),
+                    should_display: |state| state.config().transparent(),
+                },
+                Field {
+                    name: "Secondary Alpha",
+                    id: "transparent_secondary_alpha",
+                    typ: RangeDesc::<f32> {
+                        init_value: |state| state.config().transparent_secondary_alpha(),
+                        min_value: |_state| 0.1,
+                        max_value: |_state| 1.0,
+                        step: |_state| 0.05,
+                        format: |_state, v| format!("{:.2}", v),
+                        is_enabled: |state| state.config().transparent(),
+                        check: |_state, value| (0.1..=1.0).contains(&value),
+                        on_changed: |value| {
+                            if let Ok(v) = value.parse::<f32>() {
+                                Message::from(UpdateConfigEvent::TransparentSecondaryAlpha(v))
+                            } else {
+                                KeyboardNotification::Error(Arc::new(anyhow::anyhow!(
+                                    "{value} is not a f32"
+                                )))
+                                .into()
+                            }
+                        },
+                    }
+                    .into(),
+                    should_display: |state| state.config().transparent(),
+                },
                 preferred_output_name_field(),
                 preferred_output_name_custom_field(),
             ],
@@ -760,6 +827,21 @@ impl ConfigState {
                 |c: &Config, v: &Arc<Vec<String>>| c.custom_actions() == v.as_ref(),
                 set_custom_actions,
                 |v| Message::from(StoreEvent::UpdateCustomActions(v))
+            },
+            @Transparent => {
+                config_eq!(transparent),
+                set_transparent,
+                |_| Message::Nothing
+            },
+            @TransparentPrimaryAlpha => {
+                config_eq!(transparent_primary_alpha),
+                set_transparent_primary_alpha,
+                |_| Message::Nothing
+            },
+            @TransparentSecondaryAlpha => {
+                config_eq!(transparent_secondary_alpha),
+                set_transparent_secondary_alpha,
+                |_| Message::Nothing
             },
             UpdateConfigEvent::ChangeTempText {key, init_value, value} => {
                 tracing::error!("Update temp_text[{key}] to {value}, init value[{init_value}]");
@@ -960,6 +1042,9 @@ pub enum UpdateConfigEvent {
     IgnoreFcitxShow(bool),
     QuickActionBarState(QuickActionBarState),
     CustomActions(Arc<Vec<String>>),
+    Transparent(bool),
+    TransparentPrimaryAlpha(f32),
+    TransparentSecondaryAlpha(f32),
 }
 
 impl From<UpdateConfigEvent> for Message {
