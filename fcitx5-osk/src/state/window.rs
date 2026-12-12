@@ -588,7 +588,7 @@ where
             IndicatorDisplay::AlwaysOff if self.automatic_keyboard_allowed() => {
                 self.open_keyboard()
             }
-            IndicatorDisplay::AlwaysOff => Message::from_nothing(),
+            IndicatorDisplay::AlwaysOff | IndicatorDisplay::SystemTray => Message::from_nothing(),
         }
     }
 
@@ -754,7 +754,7 @@ where
                     task = self.open_indicator();
                 }
             }
-            IndicatorDisplay::AlwaysOff => {
+            IndicatorDisplay::AlwaysOff | IndicatorDisplay::SystemTray => {
                 if self.indicator_window_state.id.is_some() {
                     task = self.close_indicator();
                 }
@@ -943,7 +943,9 @@ where
                         self.keyboard_window_state
                             .set_opened(&mut self.wm, portrait);
                         match self.indicator_display() {
-                            IndicatorDisplay::Auto | IndicatorDisplay::AlwaysOff => {
+                            IndicatorDisplay::Auto
+                            | IndicatorDisplay::AlwaysOff
+                            | IndicatorDisplay::SystemTray => {
                                 if self.indicator_window_state.id().is_some() {
                                     task = task.chain(self.close_indicator())
                                 }

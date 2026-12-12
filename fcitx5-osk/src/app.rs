@@ -29,7 +29,7 @@ use tokio::time;
 use zbus::Connection;
 
 use crate::{
-    config::{Config, ConfigManager},
+    config::{Config, ConfigManager, IndicatorDisplay},
     dbus::{
         client::{FdoPortalSettingsServiceProxy, KdeKeyboardLayoutsProxy},
         server::{
@@ -37,6 +37,7 @@ use crate::{
             Fcitx5VirtualkeyboardImPanelEvent, Fcitx5VirtualkeyboardImPanelService, ImPanelEvent,
             SocketEnv,
         },
+        tray,
     },
     misc::NamedSubscriptionData,
     state::{
@@ -60,6 +61,7 @@ pub enum Message {
     KeyboardEvent(KeyboardEvent),
     LayoutEvent(LayoutEvent),
     Nothing,
+    ToggleFromTray,
     StoreEvent(StoreEvent),
     ThemeEvent(ThemeEvent),
     UpdateConfigEvent(UpdateConfigEvent),
@@ -378,6 +380,10 @@ where
             subscriptions.push(Subscription::run(watch_desktop_layout));
         }
 
+        if self.state.window_manager().indicator_display() == IndicatorDisplay::SystemTray {
+            subscriptions.push(Subscription::run(tray::watch));
+        }
+
         Subscription::batch(subscriptions).map(|m| m.into())
     }
 
@@ -399,6 +405,18 @@ where
         let mut task = Task::done(Message::Nothing.into());
         match message {
             Message::Nothing => unreachable!("Nothing should be return before here"),
+            Message::ToggleFromTray => {
+                if self.state.window_manager().indicator_display() == IndicatorDisplay::SystemTray {
+                    let opened = self.state.window_manager().is_keyboard_opened();
+                    *self.state.force_show_mut() = !opened;
+                    let manager = self.state.window_manager_mut();
+                    task = task.chain(if opened {
+                        manager.close_keyboard(CloseOpSource::UserAction)
+                    } else {
+                        manager.open_keyboard()
+                    });
+                }
+            }
             Message::Notification(e) => self.handle_notification(e),
             Message::AfterError => {
                 // clear candidates

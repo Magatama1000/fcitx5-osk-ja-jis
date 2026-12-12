@@ -772,7 +772,7 @@ impl ToolbarLayout {
 
         let indicator_message: Option<Message> = match state.indicator_display() {
             IndicatorDisplay::Auto => Some(WindowManagerEvent::OpenIndicator.into()),
-            IndicatorDisplay::AlwaysOn => {
+            IndicatorDisplay::AlwaysOn | IndicatorDisplay::SystemTray => {
                 Some(WindowManagerEvent::CloseKeyboard(CloseOpSource::UserAction).into())
             }
             IndicatorDisplay::AlwaysOff => {

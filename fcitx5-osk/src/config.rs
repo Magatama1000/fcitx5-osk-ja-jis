@@ -357,6 +357,8 @@ pub enum IndicatorDisplay {
     Auto,
     AlwaysOn,
     AlwaysOff,
+    #[strum(to_string = "System Tray")]
+    SystemTray,
 }
 
 #[derive(

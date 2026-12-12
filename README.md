@@ -137,6 +137,8 @@ CompositorCommand=kwin_wayland --drm --no-lockscreen --no-global-shortcuts --loc
 
 ### Open Keyboard Manually
 
+In the OSK settings, set **Indicator Display** to **System Tray** to put a keyboard icon in the Plasma panel in place of the floating indicator. Click it to open or close the OSK in either laptop or tablet mode. If the icon is in the tray's overflow, open the Plasma System Tray settings and set **On-Screen Keyboard** to **Always shown**.
+
 A key event from a keyboard of evdev will make `fcitx5` to hide a virtual keyboard. If the indicator is set to be `AlwaysOff`, and you want to open the keyboard. You can use this command.
 
 ```bash
