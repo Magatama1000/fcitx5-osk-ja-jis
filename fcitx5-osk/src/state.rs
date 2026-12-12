@@ -213,6 +213,7 @@ where
             WindowEvent::Closed(id)
                 if matches!(self.window_manager.window_type(id), self::window::WindowType::Keyboard)
         ) {
+            self.im.set_mozc_menu(None);
             let task = self.keyboard.cancel_pressed_keys().map_task();
             let window_task = self.window_manager.on_window_event(event);
             if self.layout_update_pending {

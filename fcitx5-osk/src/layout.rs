@@ -846,6 +846,18 @@ impl ToolbarLayout {
                     .all_size(font_size),
                 ),
         );
+        if let Some(menu) = state.im().mozc_menu() {
+            row = row.push(
+                PickList::new(
+                    menu.modes.as_slice(),
+                    menu.selected,
+                    Message::SelectMozcMode,
+                )
+                .style(pick_list_transparent_style(state))
+                .all_size(font_size)
+                .placeholder("入力モード"),
+            );
+        }
         let mut tray = Row::new();
         let (mode_icon, next_mode, mode_label) = match state.config().theme_mode() {
             Some(ThemeMode::Auto) => ('\u{f00e1}', ThemeMode::Light, "Automatic appearance"),

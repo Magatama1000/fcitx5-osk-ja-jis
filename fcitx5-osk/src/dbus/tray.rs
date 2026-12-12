@@ -3,7 +3,7 @@ use zbus::Connection;
 
 use crate::app::Message;
 
-const ITEM_PATH: &str = "/StatusNotifierItem";
+pub(super) const ITEM_PATH: &str = "/StatusNotifierItem";
 
 struct TrayItem {
     activation: mpsc::Sender<Message>,
@@ -51,8 +51,11 @@ impl TrayItem {
     default_service = "org.kde.StatusNotifierWatcher",
     default_path = "/StatusNotifierWatcher"
 )]
-trait StatusNotifierWatcher {
+pub(super) trait StatusNotifierWatcher {
     fn register_status_notifier_item(&self, service: &str) -> zbus::Result<()>;
+
+    #[zbus(property)]
+    fn registered_status_notifier_items(&self) -> zbus::Result<Vec<String>>;
 }
 
 pub fn watch() -> impl Stream<Item = Message> {

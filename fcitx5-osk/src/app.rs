@@ -32,6 +32,7 @@ use crate::{
     config::{Config, ConfigManager, IndicatorDisplay},
     dbus::{
         client::{FdoPortalSettingsServiceProxy, KdeKeyboardLayoutsProxy},
+        mozc::{self, MozcMenu, MozcMode},
         server::{
             CandidateAreaState, Fcitx5OskService, Fcitx5OskServiceHandle,
             Fcitx5VirtualkeyboardImPanelEvent, Fcitx5VirtualkeyboardImPanelService, ImPanelEvent,
@@ -60,7 +61,9 @@ pub enum Message {
     KeyEvent(KeyEvent),
     KeyboardEvent(KeyboardEvent),
     LayoutEvent(LayoutEvent),
+    MozcMenuUpdated(Option<MozcMenu>),
     Nothing,
+    SelectMozcMode(MozcMode),
     ToggleFromTray,
     StoreEvent(StoreEvent),
     ThemeEvent(ThemeEvent),
@@ -384,7 +387,17 @@ where
             subscriptions.push(Subscription::run(tray::watch));
         }
 
+        if self.can_show_mozc_menu() {
+            subscriptions.push(Subscription::run(mozc::watch));
+        }
+
         Subscription::batch(subscriptions).map(|m| m.into())
+    }
+
+    fn can_show_mozc_menu(&self) -> bool {
+        self.state.im().is_mozc()
+            && self.state.window_manager().is_keyboard_opened()
+            && self.state.window_manager().mode() == window::WindowManagerMode::Normal
     }
 
     pub fn update(&mut self, message: Message) -> Task<WM::Message> {
@@ -405,6 +418,26 @@ where
         let mut task = Task::done(Message::Nothing.into());
         match message {
             Message::Nothing => unreachable!("Nothing should be return before here"),
+            Message::MozcMenuUpdated(menu) => {
+                if self.can_show_mozc_menu() {
+                    self.state.im_mut().set_mozc_menu(menu);
+                }
+            }
+            Message::SelectMozcMode(mode) => {
+                if self.can_show_mozc_menu()
+                    && let Some(menu) = self.state.im().mozc_menu().cloned()
+                {
+                    task = task.chain(Task::perform(menu.select(mode), |result| {
+                        match result {
+                            Ok(()) => Message::Nothing,
+                            Err(error) => {
+                                error_with_context(error, "unable to switch Mozc input mode")
+                            }
+                        }
+                        .into()
+                    }));
+                }
+            }
             Message::ToggleFromTray => {
                 if self.state.window_manager().indicator_display() == IndicatorDisplay::SystemTray {
                     let opened = self.state.window_manager().is_keyboard_opened();

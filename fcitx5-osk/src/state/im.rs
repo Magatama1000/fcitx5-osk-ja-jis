@@ -6,6 +6,7 @@ use crate::{
     app::{self, Message},
     dbus::{
         client::{InputMethodGroupInfo, InputMethodInfo},
+        mozc::MozcMenu,
         server::CandidateAreaState as Fcitx5CandidateAreaState,
     },
     state::KeyboardBackend,
@@ -18,6 +19,7 @@ pub struct ImState {
     ims: HashMap<String, Rc<InputMethodInfo>>,
     im_names: Vec<String>,
     candidate_area_state: CandidateAreaState,
+    mozc_menu: Option<MozcMenu>,
     keyboard_backend: KeyboardBackend,
 }
 
@@ -30,6 +32,7 @@ impl ImState {
             ims: Default::default(),
             im_names: Default::default(),
             candidate_area_state: Default::default(),
+            mozc_menu: None,
             keyboard_backend,
         }
     }
@@ -45,6 +48,18 @@ impl ImState {
 
     pub fn im_name(&self) -> Option<&String> {
         self.cur_im.as_ref()
+    }
+
+    pub fn is_mozc(&self) -> bool {
+        self.cur_im.as_deref() == Some("mozc")
+    }
+
+    pub fn mozc_menu(&self) -> Option<&MozcMenu> {
+        self.mozc_menu.as_ref()
+    }
+
+    pub fn set_mozc_menu(&mut self, menu: Option<MozcMenu>) {
+        self.mozc_menu = menu;
     }
 
     pub fn detected_layout(&self) -> Option<&str> {
@@ -86,6 +101,7 @@ impl ImState {
 
         self.cur_im = (!unique_name.is_empty()).then(|| unique_name.to_owned());
         self.candidate_area_state.reset();
+        self.mozc_menu = None;
     }
 
     pub fn candidate_area_state(&self) -> &CandidateAreaState {
@@ -95,6 +111,7 @@ impl ImState {
     fn deactivate(&mut self, im: &str) {
         if self.cur_im.take_if(|i| i == im).is_some() {
             self.candidate_area_state.reset();
+            self.mozc_menu = None;
         }
     }
 
