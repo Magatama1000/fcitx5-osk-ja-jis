@@ -9,6 +9,7 @@ use iced::{
     border, padding,
     widget::{
         Button, Column, Container, PickList, Row, Scrollable, Slider, Space, Svg, Text, Toggler,
+        Tooltip,
         button::{
             Catalog as ButtonCatalog, DEFAULT_PADDING, Status as ButtonStatus, Style as ButtonStyle,
         },
@@ -17,6 +18,7 @@ use iced::{
         scrollable::{Direction, Scrollbar},
         text::Shaping,
         text_input::{Catalog as TextInputCatalog, TextInput},
+        tooltip,
     },
     window::Id,
 };
@@ -40,7 +42,7 @@ use std::{
 
 use crate::{
     app::{KeyboardNotification, Message},
-    config::{IndicatorDisplay, QuickActionBarState},
+    config::{IndicatorDisplay, Placement, QuickActionBarState},
     dbus::server::ImPanelEvent,
     font,
     state::{
@@ -788,6 +790,21 @@ impl ToolbarLayout {
                 nerd_btn('󰁄', font_size, unit).on_release_with(Some(move || message.clone())),
                 font_size,
                 unit,
+            ));
+        }
+
+        if state.window_manager_mode() == WindowManagerMode::Normal {
+            let (icon, next_placement, label) = match state.placement() {
+                Placement::Dock => ('\u{f0403}', Placement::Float, "Switch to floating keyboard"),
+                Placement::Float => ('\u{f0404}', Placement::Dock, "Dock keyboard"),
+            };
+            let pin = nerd_btn(icon, font_size, unit).on_release_with(Some(move || {
+                WindowManagerEvent::UpdatePlacement(next_placement).into()
+            }));
+            row = row.push(Tooltip::new(
+                nerd_btn_container(pin, font_size, unit),
+                Text::new(label),
+                tooltip::Position::Bottom,
             ));
         }
 

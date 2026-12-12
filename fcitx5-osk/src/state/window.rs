@@ -1016,10 +1016,13 @@ where
                 let mut task = self.wm.closed(id);
                 match self.window_type(id) {
                     WindowType::Keyboard => {
-                        if matches!(
-                            self.keyboard_window_state.set_closed(),
-                            Some(CloseOpSource::UserAction | CloseOpSource::TabletMode)
-                        ) {
+                        let source = self.keyboard_window_state.set_closed();
+                        let reopening = self.need_opened(WindowMask::Keyboard);
+                        // Recreating the surface for a placement change must keep Fcitx's
+                        // virtual keyboard active.
+                        if source == Some(CloseOpSource::TabletMode)
+                            || (source == Some(CloseOpSource::UserAction) && !reopening)
+                        {
                             task = task.chain(self.fcitx5_hide().map_task());
                         }
                         // check if the keyboard needs to open again

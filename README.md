@@ -147,6 +147,10 @@ fcitx5-osk force-show
 
 Or you can click "Fcitx 5 Osk" in the application menu directly. You can add a quick launcher in the panel too.
 
+### Dock or Float the Keyboard
+
+Click the pin in the OSK toolbar to switch between **Dock** and **Float**. The selection is saved as the **Placement** setting. In **Float** mode, press and hold the blank part of the toolbar for about one second, then drag to move the keyboard.
+
 ### Custom Layouts, Keys, Themes and Actions
 
 #### Layout selection and automatic detection
