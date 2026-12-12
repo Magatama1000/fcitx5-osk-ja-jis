@@ -48,14 +48,13 @@ use crate::{
     state::{
         BoolDesc, CloseOpSource, DynamicEnumDesc, EnumDesc, Field, FieldType, ImEvent,
         KeyboardEvent, LayoutEvent, MultiSelectionDesc, OwnedEnumDesc, RangeDesc, StateExtractor,
-        StepDesc, StoreEvent, TextDesc, UpdateConfigEvent, ValueAndDescription, WindowEvent,
-        WindowManagerEvent,
+        StepDesc, StoreEvent, TextDesc, UpdateConfigEvent, ValueAndDescription, WindowManagerEvent,
     },
     store::IdAndConfigPath,
     widget::{
         self, AdvancedMovableList, AdvancedMovableListStyleFns, ButtonDummyCb,
         CloneableButtonStyleFn, ExtButton, ExtButtonCatalog, ExtPickList as _, Movable,
-        MovableList, Toggle, ToggleCondition,
+        MovableList,
     },
     window::WindowManagerMode,
 };
@@ -630,11 +629,34 @@ impl ToolbarLayout {
         let state = params.state;
         let height = self.height_u * unit;
         let font_size = font_size_u * unit;
+        let floating = state.placement() == Placement::Float;
+        let handle_width = font_size + 8 * unit;
         let mut column = Column::new();
-        let base = if params.state.im().candidate_area_state().has_candidate() {
-            self.candidate_element(params, unit, candidate_font, font_size)
+        let base = if state.im().candidate_area_state().has_candidate() {
+            let mut available_width = state.available_candidate_width();
+            if floating {
+                available_width -= handle_width;
+            }
+            self.candidate_element(params, unit, candidate_font, font_size, available_width)
         } else {
             self.toolbar_element(params, unit, font_size)
+        };
+        let base = if floating {
+            let window_id = params.window_id;
+            let handle = Movable::new(
+                Container::new(nerd_icon('\u{f01db}', font_size))
+                    .center_x(handle_width)
+                    .center_y(Length::Fill),
+                move |delta| {
+                    state
+                        .new_position_message(window_id, delta)
+                        .unwrap_or(Message::Nothing)
+                },
+                true,
+            );
+            Row::new().push(handle).push(base).into()
+        } else {
+            base
         };
         column = column.push(
             Container::new(base)
@@ -658,11 +680,11 @@ impl ToolbarLayout {
         unit: KLength,
         font: Font,
         font_size: KLength,
+        mut available_candidate_width: KLength,
     ) -> Element<'b, Message> {
         let state = params.state.im().candidate_area_state();
         let spacing = 2 * unit;
 
-        let mut available_candidate_width = params.state.available_candidate_width();
         // minus the size of < and > and their spacing
         available_candidate_width -= 2 * font_size;
         let candidate_list = state.candidate_list();
@@ -808,28 +830,7 @@ impl ToolbarLayout {
             ));
         }
 
-        // padding
-        let window_id = params.window_id;
-        let movable = state.movable(window_id);
-        row = row.push(
-            Toggle::new(
-                Movable::new(
-                    Column::new()
-                        .width(Length::Fill)
-                        .height(Length::Fill)
-                        .push(Text::new(" ")),
-                    move |delta| {
-                        state
-                            .new_position_message(window_id, delta)
-                            .unwrap_or(Message::Nothing)
-                    },
-                    movable,
-                )
-                .on_move_end(WindowEvent::SetMovable(window_id, false).into()),
-                ToggleCondition::LongPress(Duration::from_millis(1000)),
-            )
-            .on_toggle(WindowEvent::SetMovable(window_id, !movable).into()),
-        );
+        row = row.push(Space::new().width(Length::Fill));
 
         row = row.push(
             Row::new()
