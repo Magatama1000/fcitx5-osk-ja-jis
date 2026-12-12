@@ -42,7 +42,7 @@ use std::{
 
 use crate::{
     app::{KeyboardNotification, Message},
-    config::{IndicatorDisplay, Placement, QuickActionBarState},
+    config::{IndicatorDisplay, Placement, QuickActionBarState, ThemeMode},
     dbus::server::ImPanelEvent,
     font,
     state::{
@@ -809,7 +809,8 @@ impl ToolbarLayout {
         };
         if let Some(message) = indicator_message {
             row = row.push(nerd_btn_container(
-                nerd_btn('󰁄', font_size, unit).on_release_with(Some(move || message.clone())),
+                nerd_btn('\u{f0156}', font_size, unit)
+                    .on_release_with(Some(move || message.clone())),
                 font_size,
                 unit,
             ));
@@ -845,23 +846,20 @@ impl ToolbarLayout {
                     .all_size(font_size),
                 ),
         );
-        row = row.push(
-            Row::new()
-                .align_y(Vertical::Center)
-                .spacing(unit)
-                .push(nerd_icon('󰏘', font_size))
-                .push(
-                    PickList::new(
-                        state.store().theme_names(),
-                        Some(state.config().theme()),
-                        |theme| UpdateConfigEvent::Theme(theme).into(),
-                    )
-                    .style(pick_list_transparent_style(state))
-                    .all_size(font_size),
-                ),
-        );
-
         let mut tray = Row::new();
+        let (mode_icon, next_mode, mode_label) = match state.config().theme_mode() {
+            Some(ThemeMode::Auto) => ('\u{f00e1}', ThemeMode::Light, "Automatic appearance"),
+            Some(ThemeMode::Light) => ('\u{f05a8}', ThemeMode::Dark, "Light mode"),
+            Some(ThemeMode::Dark) => ('\u{f0594}', ThemeMode::Auto, "Dark mode"),
+            None => ('󰏘', ThemeMode::Auto, "Custom theme"),
+        };
+        let mode_button = nerd_btn(mode_icon, font_size, unit)
+            .on_release_with(Some(move || UpdateConfigEvent::ThemeMode(next_mode).into()));
+        tray = tray.push(Tooltip::new(
+            nerd_btn_container(mode_button, font_size, unit),
+            Text::new(mode_label),
+            tooltip::Position::Bottom,
+        ));
         if self.quick_action_bar_state == QuickActionBarState::Toggle {
             let shown = self.quick_action_bar_shown;
             tray = tray.push(

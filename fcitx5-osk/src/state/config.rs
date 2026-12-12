@@ -10,7 +10,7 @@ use strum::IntoEnumIterator;
 
 use crate::{
     app::{KeyboardNotification, Message},
-    config::{Config, ConfigManager, IndicatorDisplay, Placement, QuickActionBarState},
+    config::{Config, ConfigManager, IndicatorDisplay, Placement, QuickActionBarState, ThemeMode},
     dbus::server::ImPanelEvent,
     layout::KLength,
     state::{ImEvent, LayoutEvent, StateExtractor, StoreEvent, ThemeEvent, WindowManagerEvent},
@@ -796,13 +796,19 @@ impl ConfigState {
             },
             @Placement => {config_eq!(placement), set_placement},
             @IndicatorDisplay => {config_eq!(indicator_display), set_indicator_display},
-            @Theme => {
-                config_eq!(theme),
-                set_theme,
+            @ThemeMode => {
+                |c: &Config, mode: &ThemeMode| c.theme_mode() == Some(*mode),
+                set_theme_mode,
                 |_| Message::from(ThemeEvent::Updated)
             },
-            @DarkTheme => {option_config_eq!(dark_theme), set_dark_theme},
-            @LightTheme => {option_config_eq!(light_theme), set_light_theme},
+            @DarkTheme => {
+                option_config_eq!(dark_theme), set_dark_theme,
+                |_| Message::from(ThemeEvent::Updated)
+            },
+            @LightTheme => {
+                option_config_eq!(light_theme), set_light_theme,
+                |_| Message::from(ThemeEvent::Updated)
+            },
             @PreferredOutputName => {
                 option_config_eq!(preferred_output_name),
                 set_preferred_output_name,
@@ -1024,7 +1030,7 @@ pub enum UpdateConfigEvent {
     PortraitLayout(String),
     Placement(Placement),
     IndicatorDisplay(IndicatorDisplay),
-    Theme(String),
+    ThemeMode(ThemeMode),
     DarkTheme(String),
     LightTheme(String),
     PreferredOutputName(String),

@@ -57,9 +57,12 @@ pub struct Config {
     #[serde(with = "humantime_serde", default = "default_holding_timeout")]
     holding_timeout: Duration,
 
-    #[getset(get = "pub", set = "pub")]
+    #[getset(get = "pub")]
     #[serde(default = "default_theme")]
     theme: String,
+
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    theme_mode: Option<ThemeMode>,
 
     #[serde(default)]
     dark_theme: Option<String>,
@@ -174,6 +177,19 @@ pub struct Config {
 }
 
 impl Config {
+    pub fn theme_mode(&self) -> Option<ThemeMode> {
+        // A named theme from an older config stays active until a mode is chosen.
+        self.theme_mode.or_else(|| {
+            self.theme
+                .eq_ignore_ascii_case("Auto")
+                .then_some(ThemeMode::Auto)
+        })
+    }
+
+    pub fn set_theme_mode(&mut self, mode: ThemeMode) {
+        self.theme_mode = Some(mode);
+    }
+
     pub fn dark_theme(&self) -> Option<&String> {
         self.dark_theme.as_ref()
     }
@@ -338,6 +354,13 @@ impl AsMut<Config> for ConfigManager {
     fn as_mut(&mut self) -> &mut Config {
         &mut self.config
     }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub enum ThemeMode {
+    Auto,
+    Light,
+    Dark,
 }
 
 #[derive(

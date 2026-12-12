@@ -151,6 +151,10 @@ Or you can click "Fcitx 5 Osk" in the application menu directly. You can add a q
 
 Click the pin in the OSK toolbar to switch between **Dock** and **Float**. The selection is saved as the **Placement** setting. In **Float** mode, drag the grip at the left edge of the top bar to move the keyboard. The grip also works while conversion candidates are shown.
 
+### Light and Dark Appearance
+
+Click the appearance icon in the toolbar to cycle through **Auto**, **Light**, and **Dark**. **Auto** follows the system appearance. Choose the palettes for these modes under **Light Theme** and **Dark Theme** in the OSK settings. A theme selected in an earlier version stays active until you choose an appearance mode.
+
 ### Custom Layouts, Keys, Themes and Actions
 
 #### Layout selection and automatic detection

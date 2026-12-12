@@ -18,7 +18,7 @@ use zbus::Result as ZbusResult;
 
 use crate::{
     app::{self, KeyboardNotification, MapTask, Message, error_with_context},
-    config::{Config, ConfigManager, IndicatorDisplay, Placement},
+    config::{Config, ConfigManager, IndicatorDisplay, Placement, ThemeMode},
     layout::{KLength, KeyAreaLayout, ToElementCommonParams},
     store::{AUTO_LAYOUT, Store},
     window::{WindowManager, WindowManagerMode},
@@ -114,7 +114,7 @@ impl<WM> State<WM> {
     }
 
     fn is_auto_theme(&self) -> bool {
-        self.config.config().theme().eq_ignore_ascii_case("auto")
+        self.config.config().theme_mode() == Some(ThemeMode::Auto)
     }
 
     pub fn on_theme_event(&mut self, event: ThemeEvent) {
@@ -133,22 +133,18 @@ impl<WM> State<WM> {
     fn sync_theme(&mut self, color_theme: Option<u32>) {
         let color_theme = color_theme.unwrap_or(self.color_theme);
         let config = self.config.config();
-        let mut default_theme = Theme::Light;
-        let theme = if !self.is_auto_theme() {
-            self.store.theme(config.theme())
-        } else {
-            match color_theme {
-                1 => {
-                    default_theme = Theme::Dark;
-                    config.dark_theme().and_then(|t| self.store.theme(t))
-                }
-                _ => {
-                    default_theme = Theme::Light;
-                    config.light_theme().and_then(|t| self.store.theme(t))
-                }
-            }
+        let mode = config.theme_mode();
+        let prefers_dark =
+            mode == Some(ThemeMode::Dark) || (mode == Some(ThemeMode::Auto) && color_theme == 1);
+        let (name, fallback) = match mode {
+            None => (Some(config.theme()), Theme::Light),
+            Some(_) if prefers_dark => (config.dark_theme(), Theme::Dark),
+            Some(_) => (config.light_theme(), Theme::Light),
         };
-        self.theme = theme.cloned().unwrap_or(default_theme);
+        self.theme = name
+            .and_then(|name| self.store.theme(name))
+            .cloned()
+            .unwrap_or(fallback);
         self.color_theme = color_theme;
     }
 
