@@ -855,6 +855,8 @@ impl ToolbarLayout {
                 )
                 .style(pick_list_transparent_style(state))
                 .all_size(font_size)
+                .font(Font::with_name("Noto Sans CJK JP"))
+                .text_shaping(Shaping::Advanced)
                 .placeholder("入力モード"),
             );
         }
