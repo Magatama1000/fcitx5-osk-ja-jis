@@ -1538,7 +1538,7 @@ fn candidate_btn(
     }
     Button::new(Container::new(texts).center(Length::Fill))
         .width(width)
-        .style(|_, _| ButtonStyle::default().with_background(Color::TRANSPARENT))
+        .style(iced::widget::button::text)
         .padding(0)
 }
 

@@ -44,6 +44,8 @@ Fcitx 5 Osk Kwin Launcher is a critical component that enables Fcitx 5 Osk to fu
 
 This launcher listens for KWin signals and shows the virtual keyboard when KWin's tablet mode is on. You can enable the `Ignore Fcitx Show` option in the settings to prevent the virtual keyboard from appearing when you click an input field with the mouse.
 
+On devices where KWin reports tablet-mode support, leaving tablet mode closes the keyboard immediately and pauses automatic display until tablet mode returns. You can still open it explicitly with `fcitx5-osk force-show`. Install the OSK and the KWin Launcher from the same build to enable this behavior.
+
 ### **Experimental** KWin Effect Plugin
 
 For those people who doesn't want KWin's tablet mode, they can try this plugin which help showing the virtual keyboard with touch event. This plugin isn't built by default. You should add `-D BUILD_KWIN_PLUGIN=YES` to `cmake` to enable building this plugin. Like:

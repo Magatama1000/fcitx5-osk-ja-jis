@@ -433,7 +433,9 @@ where
                     self.fcitx5_osk_service_handle.set_mode(mode);
                 }
                 // reset the `force_show` flag if it is closed by the user
-                if is_user_close_event {
+                if is_user_close_event
+                    || (is_update_mode && !self.state.window_manager().automatic_keyboard_allowed())
+                {
                     *self.state.force_show_mut() = false;
                 }
             }
@@ -452,13 +454,15 @@ where
                         // A show while the keyboard is already open cancels a pending Fcitx
                         // hide. Ignore Fcitx Show only blocks a show that would open it.
                         let opened = self.state.window_manager().is_keyboard_opened();
+                        let automatic_allowed =
+                            self.state.window_manager().automatic_keyboard_allowed();
                         let manual_mode = self.state.active_manual_mode();
                         let ignore_fcitx_show = self.state.config().ignore_fcitx_show();
-                        if !manual_mode && (opened || !ignore_fcitx_show) {
+                        if automatic_allowed && !manual_mode && (opened || !ignore_fcitx_show) {
                             task = task.chain(self.state.window_manager_mut().open_keyboard());
                         } else {
                             tracing::debug!(
-                                "Ignore Fcitx5VirtualkeyboardImPanelEvent::ShowVirtualKeyboard: opened[{opened}], manual_mode[{manual_mode}], ignore_fcitx_show[{ignore_fcitx_show}]"
+                                "Ignore Fcitx5 show: automatic_allowed[{automatic_allowed}], opened[{opened}], manual_mode[{manual_mode}], ignore_fcitx_show[{ignore_fcitx_show}]"
                             );
                         }
                     }
@@ -494,14 +498,16 @@ where
                 match event {
                     ImPanelEvent::Show(force) => {
                         let manual_mode = self.state.active_manual_mode();
-                        if force || !manual_mode {
+                        let automatic_allowed =
+                            self.state.window_manager().automatic_keyboard_allowed();
+                        if force || (automatic_allowed && !manual_mode) {
                             if force {
                                 *self.state.force_show_mut() = true;
                             }
                             task = task.chain(self.state.window_manager_mut().open_keyboard());
                         } else {
                             tracing::debug!(
-                                "Ignore ImPanelEvent::Show({force}): manual_mode[{manual_mode}]"
+                                "Ignore ImPanelEvent::Show({force}): automatic_allowed[{automatic_allowed}], manual_mode[{manual_mode}]"
                             );
                         }
                     }
@@ -540,6 +546,15 @@ where
                         };
                         self.fcitx5_osk_service_handle
                             .set_manual_mode(manual_mode, false)
+                    }
+                    ImPanelEvent::UpdateTabletMode(tablet_mode) => {
+                        let wm = self.state.window_manager_mut();
+                        let was_allowed = wm.automatic_keyboard_allowed();
+                        task = task.chain(wm.update_tablet_mode(tablet_mode));
+                        if was_allowed && !wm.automatic_keyboard_allowed() {
+                            *self.state.force_show_mut() = false;
+                            self.state.keyboard_mut().set_fcitx5_hidden();
+                        }
                     }
                     ImPanelEvent::ReopenIfOpened => {
                         if let Some(next_task) =

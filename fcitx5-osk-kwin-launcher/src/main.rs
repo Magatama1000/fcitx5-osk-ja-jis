@@ -31,6 +31,7 @@ use zbus::{
 use crate::dbus::{
     client::{
         Fcitx5ControllerServiceProxy, Fcitx5OskKwinLauncherControllerServiceProxy, FdoServices,
+        KwinTabletModeServiceProxy,
     },
     server::Fcitx5OskKwinLauncherService,
 };
@@ -123,6 +124,15 @@ async fn watch_fcitx5_osk(
                     tracing::warn!("socket is sent, restart to get a new one");
                     return Ok(());
                 } else {
+                    // Queue the initial policy before opening the desktop display.
+                    if let Ok(tablet) = KwinTabletModeServiceProxy::new(connection).await
+                        && let Ok(mode) = read_tablet_mode(&tablet).await
+                        && let Err(error) = proxy
+                            .update_tablet_mode(mode.is_some(), mode == Some(true))
+                            .await
+                    {
+                        tracing::debug!("Unable to send initial tablet mode to OSK: {error}");
+                    }
                     proxy
                         .open_display(common_dbus::entity::Display::Wayland(display.clone()))
                         .await?;
@@ -211,6 +221,12 @@ async fn watch_fcitx5(
     Ok(())
 }
 
+async fn read_tablet_mode(tablet: &KwinTabletModeServiceProxy<'_>) -> zbus::Result<Option<bool>> {
+    let enabled = tablet.tablet_mode().await?;
+    let available = tablet.tablet_mode_available().await?;
+    Ok((available || enabled).then_some(enabled))
+}
+
 async fn watch_kwin_virtual_keyboard(
     fcitx5_osk_services: &Fcitx5OskServices,
     kwin_services: &KwinServices,
@@ -289,21 +305,44 @@ async fn watch_kwin_virtual_keyboard(
             last_visible = visible;
         }
     } else {
-        let mut stream = kwin_services
-            .virtual_keyboard()
-            .receive_active_changed()
-            .await?;
-        while stream.next().await.is_some() {
-            let active = kwin_services.virtual_keyboard().active().await?;
-            let tablet_mode = kwin_services.tablet_mode().tablet_mode().await?;
-            // check tablet mode, show only if it is in tablet mode.
-            tracing::debug!("kwin virtual keyboard active: {active}, tablet mode: {tablet_mode}");
-            if active
-                && tablet_mode
-                && let Err(e) = fcitx5_osk_services.controller().show().await
-            {
-                // allow error
-                tracing::error!("Unable to call `show` of fcitx5 osk: {e:#?}");
+        let virtual_keyboard = kwin_services.virtual_keyboard();
+        let tablet = kwin_services.tablet_mode();
+        let controller = fcitx5_osk_services.controller();
+        let mut active_changed = virtual_keyboard.receive_active_changed().await?;
+        let mut tablet_changed = tablet.receive_tablet_mode_changed().await?;
+        let mut tablet_available_changed = tablet.receive_tablet_mode_available_changed().await?;
+        let mut last_tablet_mode = None;
+        let mut was_active_in_tablet_mode = false;
+        loop {
+            if let Ok(mode) = read_tablet_mode(tablet).await {
+                if last_tablet_mode != Some(mode) {
+                    if let Err(error) = controller
+                        .update_tablet_mode(mode.is_some(), mode == Some(true))
+                        .await
+                    {
+                        tracing::warn!("Unable to send tablet mode to OSK: {error}");
+                    } else {
+                        last_tablet_mode = Some(mode);
+                    }
+                }
+
+                let active_in_tablet_mode = mode == Some(true) && virtual_keyboard.active().await?;
+                if active_in_tablet_mode
+                    && !was_active_in_tablet_mode
+                    && let Err(error) = controller.show().await
+                {
+                    tracing::error!("Unable to show OSK in tablet mode: {error}");
+                }
+                was_active_in_tablet_mode = active_in_tablet_mode;
+            }
+
+            let connected = tokio::select! {
+                event = active_changed.next() => event.is_some(),
+                event = tablet_changed.next() => event.is_some(),
+                event = tablet_available_changed.next() => event.is_some(),
+            };
+            if !connected {
+                break;
             }
         }
     }

@@ -22,6 +22,7 @@ pub enum CloseOpSource {
     Fcitx5,
     UserAction,
     DbusController,
+    TabletMode,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -207,8 +208,10 @@ where
                 tracing::debug!("Closing window: {}/{}", self.name, id);
                 return wm.close(id);
             }
-            (Some(id), InnerWindowState::Closing(_)) => {
-                if source == CloseOpSource::Fcitx5 {
+            (Some(id), InnerWindowState::Closing(previous)) => {
+                if source == CloseOpSource::TabletMode
+                    || (previous != CloseOpSource::TabletMode && source == CloseOpSource::Fcitx5)
+                {
                     tracing::debug!(
                         "Update close op source: {:?}, window: {}/{:?}",
                         source,
@@ -334,6 +337,7 @@ pub struct WindowManagerState<WM> {
     indicator_width: KLength,
     /// a value sync with config file
     indicator_display: IndicatorDisplay,
+    tablet_mode: Option<bool>,
     to_be_opened_flag: u16,
     keyboard_backend: KeyboardBackend,
     wm: WM,
@@ -364,6 +368,7 @@ impl<WM> WindowManagerState<WM> {
             placement: config.placement(),
             indicator_width: config.indicator_width(),
             indicator_display: config.indicator_display(),
+            tablet_mode: None,
             to_be_opened_flag: 0,
             keyboard_backend,
             wm,
@@ -416,6 +421,10 @@ where
 
     pub fn is_keyboard_opened(&self) -> bool {
         self.keyboard_window_state.id().is_some()
+    }
+
+    pub fn automatic_keyboard_allowed(&self) -> bool {
+        automatic_keyboard_allowed(self.mode(), self.tablet_mode)
     }
 
     pub fn unit(&self) -> KLength {
@@ -576,7 +585,10 @@ where
                     Message::from_nothing()
                 }
             }
-            IndicatorDisplay::AlwaysOff => self.open_keyboard(),
+            IndicatorDisplay::AlwaysOff if self.automatic_keyboard_allowed() => {
+                self.open_keyboard()
+            }
+            IndicatorDisplay::AlwaysOff => Message::from_nothing(),
         }
     }
 
@@ -621,10 +633,13 @@ where
             // window is not opened, mark it to_be_opened
             self.set_to_be_opened(WindowMask::Keyboard, false);
         } else if self.keyboard_window_state.closing() {
-            // don't chain fetch_screen_info, otherwise, to_be_opened will be consumed before the
-            // keyboard is closed.
-            //self.to_be_opened_flag |= WindowMask::Keyboard as u16;
-            // TODO I have forgotten why this case is needed
+            // A new show can arrive when tablet mode returns before Wayland
+            // finishes closing the previous surface.
+            if self.keyboard_window_state.state
+                == InnerWindowState::Closing(CloseOpSource::TabletMode)
+            {
+                self.set_to_be_opened(WindowMask::Keyboard, true);
+            }
         } else {
             // clear all inflight close requests
             self.keyboard_window_state.clear_inflight_close_reqs();
@@ -638,7 +653,9 @@ where
                 .keyboard_window_state
                 .close_with_delay(self.hide_delay, source)
                 .map_task(),
-            CloseOpSource::UserAction | CloseOpSource::DbusController => {
+            CloseOpSource::UserAction
+            | CloseOpSource::DbusController
+            | CloseOpSource::TabletMode => {
                 let task = self.keyboard_window_state.close(&mut self.wm, source);
                 // If Keyboard is reopening, don't open indicator
                 if ((self.indicator_display() == IndicatorDisplay::Auto
@@ -653,6 +670,22 @@ where
         }
     }
 
+    pub fn update_tablet_mode(&mut self, tablet_mode: Option<bool>) -> Task<WM::Message> {
+        let was_allowed = self.automatic_keyboard_allowed();
+        self.tablet_mode = tablet_mode;
+        if was_allowed && !self.automatic_keyboard_allowed() {
+            self.close_for_tablet_mode()
+        } else {
+            Message::from_nothing()
+        }
+    }
+
+    fn close_for_tablet_mode(&mut self) -> Task<WM::Message> {
+        self.unset_to_be_opened(WindowMask::Keyboard);
+        self.keyboard_window_state.clear_inflight_close_reqs();
+        self.close_keyboard(CloseOpSource::TabletMode)
+    }
+
     fn update_mode(&mut self, mode: WindowManagerMode) -> Task<WM::Message> {
         let res = self.wm.set_mode(mode);
 
@@ -663,7 +696,9 @@ where
         match mode {
             WindowManagerMode::Normal => {
                 let mut task = self.reset_indicator();
-                if let Some(next_task) = self.reopen_keyboard_if_opened() {
+                if !self.automatic_keyboard_allowed() {
+                    task = task.chain(self.close_for_tablet_mode());
+                } else if let Some(next_task) = self.reopen_keyboard_if_opened() {
                     task = task.chain(next_task)
                 }
                 task
@@ -729,7 +764,10 @@ where
     }
 
     pub fn reopen_keyboard_if_opened(&mut self) -> Option<Task<WM::Message>> {
-        if self.keyboard_window_state.id().is_some() {
+        if self.keyboard_window_state.id().is_some()
+            && self.keyboard_window_state.state
+                != InnerWindowState::Closing(CloseOpSource::TabletMode)
+        {
             self.set_to_be_opened(WindowMask::Keyboard, true);
             Some(self.close_keyboard(CloseOpSource::UserAction))
         } else {
@@ -976,9 +1014,10 @@ where
                 let mut task = self.wm.closed(id);
                 match self.window_type(id) {
                     WindowType::Keyboard => {
-                        if Some(CloseOpSource::UserAction)
-                            == self.keyboard_window_state.set_closed()
-                        {
+                        if matches!(
+                            self.keyboard_window_state.set_closed(),
+                            Some(CloseOpSource::UserAction | CloseOpSource::TabletMode)
+                        ) {
                             task = task.chain(self.fcitx5_hide().map_task());
                         }
                         // check if the keyboard needs to open again
@@ -1067,6 +1106,32 @@ where
                 self.sync_output()
             }
         }
+    }
+}
+
+fn automatic_keyboard_allowed(mode: WindowManagerMode, tablet_mode: Option<bool>) -> bool {
+    mode != WindowManagerMode::Normal || tablet_mode != Some(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_desktop_mode_on_a_convertible_blocks_automatic_show() {
+        assert!(automatic_keyboard_allowed(WindowManagerMode::Normal, None));
+        assert!(automatic_keyboard_allowed(
+            WindowManagerMode::Normal,
+            Some(true)
+        ));
+        assert!(!automatic_keyboard_allowed(
+            WindowManagerMode::Normal,
+            Some(false)
+        ));
+        assert!(automatic_keyboard_allowed(
+            WindowManagerMode::KwinLockScreen,
+            Some(false)
+        ));
     }
 }
 

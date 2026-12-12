@@ -52,6 +52,8 @@ pub mod client {
         #[tracing::instrument(level = "debug", skip(self), err, ret)]
         fn change_manual_mode(&self, manual_mode: bool) -> ZbusResult<()>;
 
+        fn update_tablet_mode(&self, available: bool, enabled: bool) -> ZbusResult<()>;
+
         #[tracing::instrument(level = "debug", skip(self), err, ret)]
         fn change_visible(&self, visible: bool) -> ZbusResult<()>;
 

@@ -45,7 +45,6 @@ pub mod client {
         fn visible_changed(&self);
     }
 
-    // Path=/org/kde/KWin  Interface=org.kde.KWin.TabletModeManager  Member=tabletModeChanged
     #[zbus::proxy(
         default_service = "org.kde.KWin",
         default_path = "/org/kde/KWin",
@@ -54,6 +53,15 @@ pub mod client {
     pub trait KwinTabletModeService {
         #[zbus(property(emits_changed_signal = "false"), name = "tabletMode")]
         fn tablet_mode(&self) -> ZbusResult<bool>;
+
+        #[zbus(property(emits_changed_signal = "false"), name = "tabletModeAvailable")]
+        fn tablet_mode_available(&self) -> ZbusResult<bool>;
+
+        #[zbus(signal, name = "tabletModeChanged")]
+        fn tablet_mode_changed(&self, enabled: bool);
+
+        #[zbus(signal, name = "tabletModeAvailableChanged")]
+        fn tablet_mode_available_changed(&self, available: bool);
     }
 
     #[derive(Clone, Debug, Getters)]

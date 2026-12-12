@@ -418,6 +418,10 @@ impl Fcitx5OskService {
         self.send(UpdateConfigEvent::ManualMode(manual_mode))
     }
 
+    async fn update_tablet_mode(&self, available: bool, enabled: bool) -> Result<(), Error> {
+        self.send(ImPanelEvent::UpdateTabletMode(available.then_some(enabled)))
+    }
+
     /// Start a session with the manual mode.
     #[tracing::instrument(level = "debug", skip(self), err, ret)]
     async fn start_manual_mode_session(&self, manual_mode: bool) -> Result<String, Error> {
@@ -569,6 +573,7 @@ pub enum ImPanelEvent {
     ReopenIfOpened,
     UpdateManualMode(bool),
     UpdateSessionManualMode(Option<bool>),
+    UpdateTabletMode(Option<bool>),
 }
 
 impl From<ImPanelEvent> for Message {
