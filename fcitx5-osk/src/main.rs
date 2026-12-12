@@ -80,16 +80,24 @@ pub fn has_text_within_env(k: &str) -> bool {
     env::var(k).ok().filter(|v| !v.is_empty()).is_some()
 }
 
-fn load_external_fonts(config: &Config) -> Result<()> {
+fn init_fonts(config: &Config) -> Result<()> {
     let mut font_system = iced_graphics::text::font_system()
         .write()
         .map_err(|e| anyhow::anyhow!("unable to get font system: {:?}", e))?;
-    tracing::debug!("fonts before loading: {}", font_system.raw().db_mut().len());
+    let raw = font_system.raw();
+    let mut database = std::mem::take(raw.db_mut());
+    tracing::debug!("fonts before loading: {}", database.len());
     for font_path in config.external_font_paths() {
         tracing::debug!("adding external font path: {:?}", font_path);
-        font_system.raw().db_mut().load_font_file(font_path)?;
+        database.load_font_file(font_path)?;
     }
-    tracing::debug!("fonts after loaded: {}", font_system.raw().db_mut().len());
+    tracing::debug!("fonts after loaded: {}", database.len());
+    // Cosmic Text uses this locale to choose a fallback for shared Han characters.
+    // Keep the font database so explicit fonts and the built-in icons stay available.
+    *raw = iced_graphics::text::cosmic_text::FontSystem::new_with_locale_and_db(
+        "ja".to_owned(),
+        database,
+    );
     Ok(())
 }
 
@@ -157,7 +165,7 @@ fn run(args: Args) -> Result<()> {
         }
     };
 
-    load_external_fonts(config_manager.as_ref())?;
+    init_fonts(config_manager.as_ref())?;
 
     let (mut shutdown_flag, signal_handle) = fcitx5_osk_common::signal::shutdown_flag();
 
